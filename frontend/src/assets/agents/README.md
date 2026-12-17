@@ -8,7 +8,7 @@ SVG assets from [LobeHub Icons](https://github.com/lobehub/lobe-icons), retrieve
 | `claude-code.svg` | [claudecode-color.svg](https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/claudecode-color.svg) |
 | `codex.svg` | [codex.svg](https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/codex.svg) |
 | `opencode.svg` | [opencode.svg](https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/opencode.svg) |
-| `pi.svg` | drawn for this repository: a π glyph, no upstream asset |
+| `pi.svg` | drawn from the logo in [pi-logo.ts](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/src/modes/interactive/components/pi-logo.ts), brand colors `#E48A7A`, `#4F8EB3`, `#EAB65D` |
 
 Upstream SVGs are unchanged. LobeHub's MIT license is included in `LICENSE`.
 Brand names and marks belong to their respective owners.

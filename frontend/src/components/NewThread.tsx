@@ -78,9 +78,10 @@ export function NewThread({ onClose, initialCwd }: { onClose: () => void; initia
       >
         <h2 id="new-thread-title" className="text-[0.9375rem] font-medium">{t('newThread')}</h2>
 
-        <div className="mt-3 grid gap-1.5">
+        <div className="mt-3 grid grid-cols-1 gap-1.5">
           {agents.map((agent) => {
             const blocked = agent.runtime.unavailable_reason
+            const detail = blocked ?? t('agentOptions', { models: agent.runtime.models.length, knobs: agent.runtime.groups.length })
             return (
               <button
                 key={agent.kind}
@@ -95,8 +96,8 @@ export function NewThread({ onClose, initialCwd }: { onClose: () => void; initia
                 <AgentMark kind={agent.kind} label={agent.label} />
                 <span className="min-w-0 flex-1">
                   <span className="block text-[0.8125rem] font-medium">{agent.label}</span>
-                  <span className="block truncate text-xs text-ink-soft">
-                    {blocked ?? t('agentOptions', { models: agent.runtime.models.length, knobs: agent.runtime.groups.length })}
+                  <span className="block truncate text-xs text-ink-soft" title={blocked ?? undefined}>
+                    {detail}
                   </span>
                 </span>
               </button>
