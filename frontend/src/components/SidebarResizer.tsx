@@ -4,15 +4,27 @@ import { useI18n } from '@/i18n'
 import { SIDEBAR_WIDTH } from '@/lib/sidebarWidth'
 import { cn } from '@/lib/utils'
 
-export function SidebarResizer({ width, onResize, onCommit, className }: {
+export interface ResizeMetrics {
+  min: number
+  max: number
+  default: number
+  step: number
+}
+
+/** `edge` names the side the handle sits on. A right sidebar's handle is on its
+ *  left edge, where dragging left grows the panel. */
+export function SidebarResizer({ width, onResize, onCommit, className, edge = 'right', metrics = SIDEBAR_WIDTH }: {
   width: number
   onResize: (width: number) => void
   onCommit: (width: number) => void
   className?: string
+  edge?: 'left' | 'right'
+  metrics?: ResizeMetrics
 }) {
   const { t } = useI18n()
   const drag = useRef<{ pointerId: number; originX: number; originWidth: number } | null>(null)
   const [dragging, setDragging] = useState(false)
+  const left = edge === 'left'
 
   useEffect(() => {
     if (!dragging) return
@@ -22,7 +34,9 @@ export function SidebarResizer({ width, onResize, onCommit, className }: {
 
   function widthAt(e: PointerEvent) {
     const d = drag.current
-    return d ? d.originWidth + e.clientX - d.originX : width
+    if (!d) return width
+    const delta = left ? d.originX - e.clientX : e.clientX - d.originX
+    return d.originWidth + delta
   }
 
   function onPointerDown(e: PointerEvent<HTMLDivElement>) {
@@ -51,12 +65,13 @@ export function SidebarResizer({ width, onResize, onCommit, className }: {
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    const grow = left ? -metrics.step : metrics.step
     const next = {
-      ArrowLeft: width - SIDEBAR_WIDTH.step,
-      ArrowRight: width + SIDEBAR_WIDTH.step,
-      Home: SIDEBAR_WIDTH.min,
-      End: SIDEBAR_WIDTH.max,
-      Enter: SIDEBAR_WIDTH.default,
+      ArrowLeft: width - grow,
+      ArrowRight: width + grow,
+      Home: metrics.min,
+      End: metrics.max,
+      Enter: metrics.default,
     }[e.key]
     if (next === undefined) return
     e.preventDefault()
@@ -69,22 +84,27 @@ export function SidebarResizer({ width, onResize, onCommit, className }: {
       aria-orientation="vertical"
       aria-label={t('resizeSidebar')}
       aria-valuenow={width}
-      aria-valuemin={SIDEBAR_WIDTH.min}
-      aria-valuemax={SIDEBAR_WIDTH.max}
+      aria-valuemin={metrics.min}
+      aria-valuemax={metrics.max}
       tabIndex={0}
       title={t('resizeSidebar')}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerEnd}
       onPointerCancel={onPointerEnd}
-      onDoubleClick={() => onCommit(SIDEBAR_WIDTH.default)}
+      onDoubleClick={() => onCommit(metrics.default)}
       onKeyDown={onKeyDown}
-      className={cn('group/resizer absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize touch-none select-none', className)}
+      className={cn(
+        'group/resizer absolute inset-y-0 z-10 w-2 cursor-col-resize touch-none select-none',
+        left ? '-left-1' : '-right-1',
+        className,
+      )}
     >
       <span
         aria-hidden="true"
         className={cn(
-          'absolute inset-y-0 right-[3px] w-px bg-ink-faint/60 opacity-0 transition-opacity duration-150 group-hover/resizer:opacity-100 group-focus-visible/resizer:opacity-100',
+          'absolute inset-y-0 w-px bg-ink-faint/60 opacity-0 transition-opacity duration-150 group-hover/resizer:opacity-100 group-focus-visible/resizer:opacity-100',
+          left ? 'left-[3px]' : 'right-[3px]',
           dragging && 'opacity-100',
         )}
       />

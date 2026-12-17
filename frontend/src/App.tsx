@@ -10,6 +10,8 @@ import { Sidebar } from '@/components/Sidebar'
 import { ThreadView } from '@/components/ThreadView'
 import { Settings } from '@/components/Settings'
 import { SignIn } from '@/components/SignIn'
+import { ToolPanel } from '@/components/ToolPanel'
+import { PanelToggle } from '@/components/PanelToggle'
 import { Button } from '@/components/ui/button'
 
 export default function App() {
@@ -74,20 +76,28 @@ function Workspace() {
  *  address of its own -- a thread, or the settings page. */
 function Panes() {
   const { t } = useI18n()
+  const { threads, config } = useWorkspace()
   const [sidebarOpen, setSidebarOpen] = useState(true)
-  const onThread = useMatch('/t/:id') !== null
+  const threadID = useMatch('/t/:id')?.params.id
+  const onThread = threadID !== undefined
   const onSettings = useMatch('/settings') !== null
   const onPage = onThread || onSettings
+  // The file browser and terminal follow the open thread's directory; outside
+  // a thread they fall back to the workspace root.
+  const panelRoot = threads.find((thread) => thread.thread_id === threadID)?.cwd ?? config?.root_dir ?? null
   return (
     <div className="flex h-full bg-surface">
       <Sidebar onCollapse={() => setSidebarOpen(false)} className={onPage ? (sidebarOpen ? 'hidden md:flex' : 'hidden') : (sidebarOpen ? 'flex' : 'flex md:hidden')} />
       {!sidebarOpen && <Button size="icon" variant="quiet" className="fixed left-4 top-4 z-10 hidden md:inline-flex" onClick={() => setSidebarOpen(true)} aria-label={t('expandSidebar')} title={t('expandSidebar')}><PanelLeftOpen size={18} /></Button>}
-      <Routes>
-        <Route path="/" element={<Start />} />
-        <Route path="/t/:id" element={<ThreadView sidebarOpen={sidebarOpen} />} />
-        <Route path="/settings" element={<Settings sidebarOpen={sidebarOpen} />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+      <div className="flex min-w-0 flex-1">
+        <Routes>
+          <Route path="/" element={<Start />} />
+          <Route path="/t/:id" element={<ThreadView sidebarOpen={sidebarOpen} />} />
+          <Route path="/settings" element={<Settings sidebarOpen={sidebarOpen} />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </div>
+      <ToolPanel root={panelRoot} />
     </div>
   )
 }
@@ -130,6 +140,7 @@ function Start() {
         <div className="mt-10 flex flex-wrap gap-4 text-xs text-ink-faint">{ready.map((a) => <span key={a.kind} className="flex items-center gap-1.5"><span className="h-1 w-1 rounded-full bg-ink-faint" />{a.label}</span>)}</div>
       </div>
       <p className="absolute bottom-6 text-xs text-ink-faint">{t('workspaceTagline')}</p>
+      <PanelToggle className="absolute right-5 top-5" />
       {creating && <NewThread onClose={() => setCreating(false)} />}
     </main>
   )

@@ -11,6 +11,7 @@ import { InteractionPanel } from './dialogs/InteractionPanel'
 import { BackgroundTasks } from './BackgroundTasks'
 import { RunStatus } from './RunStatus'
 import { AgentMark } from './AgentMark'
+import { PanelToggle } from './PanelToggle'
 import { Button } from './ui/button'
 import { baseName, cn, homeRelative } from '@/lib/utils'
 
@@ -73,6 +74,7 @@ export function ThreadView({ sidebarOpen }: { sidebarOpen: boolean }) {
           {baseName(summary.cwd)}
         </span>
         <div className="flex-1" />
+        <PanelToggle />
       </header>
 
       <Transcript

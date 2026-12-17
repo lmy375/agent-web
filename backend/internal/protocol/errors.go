@@ -24,6 +24,10 @@ const (
 	CodeCwdInvalid            ErrorCode = "cwd_invalid"
 	CodeOptionInvalid         ErrorCode = "option_invalid"
 	CodeCursorInvalid         ErrorCode = "cursor_invalid"
+	CodeFileInvalid           ErrorCode = "file_invalid"
+	CodeFileNotFound          ErrorCode = "file_not_found"
+	CodeFileNotText           ErrorCode = "file_not_text"
+	CodeFileTooLarge          ErrorCode = "file_too_large"
 	CodeSettingsInvalid       ErrorCode = "settings_invalid"
 	CodeBadRequest            ErrorCode = "bad_request"
 	CodeUnauthorized          ErrorCode = "unauthorized"
@@ -45,6 +49,10 @@ var httpStatus = map[ErrorCode]int{
 	CodeCwdInvalid:            http.StatusUnprocessableEntity,
 	CodeOptionInvalid:         http.StatusUnprocessableEntity,
 	CodeCursorInvalid:         http.StatusUnprocessableEntity,
+	CodeFileInvalid:           http.StatusBadRequest,
+	CodeFileNotFound:          http.StatusNotFound,
+	CodeFileNotText:           http.StatusUnprocessableEntity,
+	CodeFileTooLarge:          http.StatusRequestEntityTooLarge,
 	CodeSettingsInvalid:       http.StatusUnprocessableEntity,
 	CodeBadRequest:            http.StatusBadRequest,
 	CodeUnauthorized:          http.StatusUnauthorized,

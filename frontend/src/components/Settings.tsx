@@ -6,6 +6,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useWorkspace } from '@/store/workspace'
 import type { AgentDescriptor, SystemPromptMode, WorkspaceSettings } from '@/store/protocol'
 import { AgentMark } from './AgentMark'
+import { PanelToggle } from './PanelToggle'
 import { Button } from './ui/button'
 import { Picker, Textarea } from './ui/field'
 import { cn } from '@/lib/utils'
@@ -64,6 +65,7 @@ function SettingsPage({ settings, sidebarOpen }: { settings: WorkspaceSettings; 
         <h1 className="text-[15px] font-medium">{t('settings')}</h1>
         <div className="flex-1" />
         {problem && <span className="min-w-0 truncate text-xs text-failed">{formatError(problem)}</span>}
+        <PanelToggle />
         <Button variant="quiet" onClick={() => navigate(from)}>{t('cancel')}</Button>
         <Button variant="solid" disabled={busy || tooLong} onClick={() => void save()}>{t('save')}</Button>
       </header>

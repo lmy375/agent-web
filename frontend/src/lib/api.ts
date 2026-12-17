@@ -13,15 +13,18 @@ export class ApiError extends Error {
   }
 }
 
+async function failure(response: Response): Promise<ApiError> {
+  const body = (await response.json().catch(() => null)) as { detail?: { code: string; message: string } } | null
+  return new ApiError(body?.detail?.code ?? 'unknown', body?.detail?.message ?? response.statusText, response.status)
+}
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const json = init?.body !== undefined && !(init.body instanceof FormData)
   const response = await fetch('/api' + path, {
     ...init,
-    headers: init?.body ? { 'Content-Type': 'application/json', ...init?.headers } : init?.headers,
+    headers: json ? { 'Content-Type': 'application/json', ...init?.headers } : init?.headers,
   })
-  if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as { detail?: { code: string; message: string } } | null
-    throw new ApiError(body?.detail?.code ?? 'unknown', body?.detail?.message ?? response.statusText, response.status)
-  }
+  if (!response.ok) throw await failure(response)
   if (response.status === 204) return undefined as T
   return (await response.json()) as T
 }
@@ -31,6 +34,18 @@ const post = <T>(path: string, body: unknown) => call<T>(path, { method: 'POST',
 export interface ServerConfig { root_dir: string; home_dir: string }
 export interface AuthStatus { password_required: boolean; signed_in: boolean }
 export interface DirListing { path: string; parent: string; dirs: { name: string; path: string }[] }
+export interface FileEntry { name: string; path: string; is_dir: boolean; size: number; modified_at: string }
+export interface FileListing { path: string; entries: FileEntry[] }
+export interface TextFile { path: string; content: string; size: number; modified_at: string }
+
+async function uploadFile(dir: string, file: File): Promise<FileEntry> {
+  const form = new FormData()
+  form.set('dir', dir)
+  form.set('file', file, file.name)
+  const response = await fetch('/api/files/upload', { method: 'POST', body: form })
+  if (!response.ok) throw await failure(response)
+  return (await response.json()) as FileEntry
+}
 
 export const api = {
   authStatus: () => call<AuthStatus>('/auth/status'),
@@ -58,6 +73,17 @@ export const api = {
     call<{ paths: string[]; truncated: boolean }>(
       `/threads/${encodeURIComponent(id)}/files/search?q=${encodeURIComponent(query)}`,
     ),
+
+  files: {
+    list: (path: string) => call<FileListing>(`/files/tree?path=${encodeURIComponent(path)}`),
+    read: (path: string) => call<TextFile>(`/files/content?path=${encodeURIComponent(path)}`),
+    save: (path: string, content: string) =>
+      call<TextFile>('/files/content', { method: 'PUT', body: JSON.stringify({ path, content }) }),
+    mkdir: (path: string) => post<void>('/files/folder', { path }),
+    remove: (path: string) => call<void>(`/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' }),
+    upload: uploadFile,
+    downloadUrl: (path: string) => `/api/files/download?path=${encodeURIComponent(path)}`,
+  },
 }
 
 /**

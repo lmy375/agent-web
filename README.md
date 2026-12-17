@@ -10,7 +10,7 @@ Single user, no accounts. Run it on localhost or behind a private network / VPN.
 
 ```
 ┌──────────────────────┐  REST  /api/...                 ┌──────────────────────────────────┐
-│ frontend             │ ──────────────────────────────► │ backend (Go, stdlib only)        │
+│ frontend             │ ──────────────────────────────► │ backend (Go)                     │
 │ React / Vite         │  SSE   /api/threads/{id}/events │   Service ── kind-neutral policy │
 │                      │ ◄────────────────────────────── │     │        + one thread list   │
 │                      │  SSE   /api/events (directory)  │     ├── claudecode ── claude ────┼─► stream-json stdio
@@ -51,6 +51,9 @@ works: the same transcript, the same permission card, the same composer.
 - Slash-command autocomplete and `@` file search, both from the server
 - Pick a working directory per thread: type a path, or browse the machine from
   the folder button beside it
+- A right-hand files-and-terminal panel rooted at the active thread's directory:
+  a lazy file tree with upload, download, folder creation, deletion and text
+  editing, plus a PTY-backed shell over WebSocket with resizing and restart
 - Idle harness processes are stopped and transparently resumed on the next prompt
 - Optional single-password login covering the REST API and the event streams
 
@@ -227,6 +230,13 @@ way (VPN, SSH tunnel, authenticating reverse proxy).
 | GET / PUT | `/api/settings` | Interface language and the workspace system prompt |
 | GET | `/api/agents` | One descriptor per agent: capabilities, models, commands, defaults, why it is unavailable |
 | GET | `/api/fs/dirs` | Sub-directories of `?path=`, for the work-directory picker |
+| GET | `/api/files/tree` | One directory of the file browser at `?path=` |
+| GET / PUT | `/api/files/content` | Read or save a UTF-8 text file under the edit size cap |
+| POST | `/api/files/folder` | Create one folder |
+| DELETE | `/api/files?path=` | Delete a file or folder tree |
+| POST | `/api/files/upload` | Multipart upload (`dir` field plus one `file` part) |
+| GET | `/api/files/download?path=` | Download a file as an attachment |
+| WS | `/ws/terminal?cwd=&cols=&rows=` | PTY shell: JSON `input`/`resize` frames in, binary output and `exit` JSON frames out |
 | GET | `/api/events` | SSE. `thread_updated` and `thread_deleted` for every thread |
 | GET / POST | `/api/threads` | The directory (keyset `cursor`) / create a thread |
 | GET / PATCH / DELETE | `/api/threads/{id}` | Detail (pending interactions, context usage, last turn) / rename / delete |

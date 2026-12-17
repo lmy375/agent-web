@@ -46,6 +46,14 @@ func (s *Server) routes() http.Handler {
 	api.HandleFunc("GET /api/fs/dirs", s.listDirs)
 	api.HandleFunc("GET /api/events", s.directoryEvents)
 
+	api.HandleFunc("GET /api/files/tree", s.listFiles)
+	api.HandleFunc("GET /api/files/content", s.readFile)
+	api.HandleFunc("PUT /api/files/content", s.writeFile)
+	api.HandleFunc("POST /api/files/folder", s.createFolder)
+	api.HandleFunc("DELETE /api/files", s.deleteFile)
+	api.HandleFunc("POST /api/files/upload", s.uploadFile)
+	api.HandleFunc("GET /api/files/download", s.downloadFile)
+
 	api.HandleFunc("GET /api/threads", s.listThreads)
 	api.HandleFunc("POST /api/threads", s.createThread)
 	api.HandleFunc("GET /api/threads/{id}", s.getThread)
@@ -58,6 +66,7 @@ func (s *Server) routes() http.Handler {
 
 	root := http.NewServeMux()
 	root.Handle("/api/", s.guard(api))
+	root.Handle("/ws/terminal", s.guard(http.HandlerFunc(s.terminalSocket)))
 	root.Handle("/", s.static())
 	return root
 }
