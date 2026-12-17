@@ -45,7 +45,7 @@ func TestBackgroundTasksKeepTheThreadWorking(t *testing.T) {
 		{"task_id":"w1","task_type":"monitor_ws","description":"watching","ambient":true}
 	]}`))
 
-	if got := s.runState(); got != protocol.StateBackground {
+	if got := s.RunState(); got != protocol.StateBackground {
 		t.Fatalf("run state is %q, want %q", got, protocol.StateBackground)
 	}
 	tasks := s.liveState().BackgroundTasks
@@ -60,7 +60,7 @@ func TestBackgroundTasksKeepTheThreadWorking(t *testing.T) {
 	s.onSystem(json.RawMessage(`{"subtype":"background_tasks_changed","tasks":[
 		{"task_id":"w1","task_type":"monitor_ws","description":"watching","ambient":true}
 	]}`))
-	if got := s.runState(); got != protocol.StateIdle {
+	if got := s.RunState(); got != protocol.StateIdle {
 		t.Fatalf("with only ambient work the run state is %q, want %q", got, protocol.StateIdle)
 	}
 
@@ -78,7 +78,7 @@ func TestUnpromptedTurnIsBracketed(t *testing.T) {
 
 	s.onMessage("assistant", json.RawMessage(`{"message":{"id":"msg_1","content":[{"type":"text","text":"the command finished"}]}}`))
 
-	if got := s.runState(); got != protocol.StateRunning {
+	if got := s.RunState(); got != protocol.StateRunning {
 		t.Fatalf("run state is %q, want %q", got, protocol.StateRunning)
 	}
 	types := eventTypes(*published)
@@ -91,7 +91,7 @@ func TestUnpromptedTurnIsBracketed(t *testing.T) {
 	}
 
 	s.onMessage("result", json.RawMessage(`{"subtype":"success","duration_ms":10}`))
-	if got := s.runState(); got != protocol.StateIdle {
+	if got := s.RunState(); got != protocol.StateIdle {
 		t.Fatalf("after the result the run state is %q, want %q", got, protocol.StateIdle)
 	}
 }

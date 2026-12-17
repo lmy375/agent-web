@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/lmy375/agent-web/backend/internal/agents/harness"
@@ -21,38 +20,24 @@ type pending struct {
 }
 
 // session is one thread's live view of a `pi` subprocess. Everything pi says
-// arrives on its reader goroutine and leaves as protocol events; the mutex
-// guards the state those events are derived from, and is never held across a
-// call into deps, because the registry calls back into runState.
+// arrives on its reader goroutine and leaves as protocol events; Mu guards the
+// state those events are derived from, and is never held across a call into
+// deps, because republishing a row reads the run state back.
 type session struct {
-	threadID string
-	deps     chat.Deps
+	harness.Live[process]
 	launcher func(rec chat.ThreadRecord, resume bool) launch
 
-	mu      sync.Mutex
-	proc    *process
-	state   protocol.ThreadRunState
 	pending map[string]*pending
-	// turn is the client_message_id of the running turn, empty for a turn an
-	// extension opened by itself; running is the fact that a turn is under
-	// way at all.
-	turn        string
-	running     bool
-	interrupted bool
 	// echoed says the owner's prompt has already come back from pi as the
 	// turn's first user message; every later one is a steer.
 	echoed     bool
 	turnUsage  protocol.Usage
 	turnCost   float64
 	turnFailed bool
-	// turnStarted is when this turn was claimed, and doubles as the fact that
-	// one is under way at all for liveState; zero means no running turn.
-	turnStarted time.Time
 	// contextWindow is the current model's, learnt from get_state.
 	contextWindow int
 	contextUsage  *protocol.ContextUsage
 	lastTurn      *protocol.TurnSummary
-	lastActive    time.Time
 
 	// Per-message stream assembly: the assistant message being streamed and
 	// which content index is which tool call.
@@ -65,46 +50,25 @@ type session struct {
 
 func newSession(threadID string, deps chat.Deps, launcher func(chat.ThreadRecord, bool) launch) *session {
 	return &session{
-		threadID:   threadID,
-		deps:       deps,
+		Live:       harness.NewLive[process](threadID, deps),
 		launcher:   launcher,
-		state:      protocol.StateIdle,
 		pending:    map[string]*pending{},
 		blockTools: map[int]string{},
 		toolOutput: map[string]string{},
-		lastActive: time.Now(),
 	}
-}
-
-func (s *session) publish(e protocol.ServerEvent) { s.deps.Publish(e) }
-
-func (s *session) setState(state protocol.ThreadRunState) {
-	s.mu.Lock()
-	changed := s.state != state
-	s.state = state
-	s.mu.Unlock()
-	if changed {
-		s.deps.StateChanged(s.threadID)
-	}
-}
-
-func (s *session) runState() protocol.ThreadRunState {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.state
 }
 
 func (s *session) liveState() chat.LiveState {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
 	requests := make([]protocol.InteractionRequest, 0, len(s.pending))
 	for _, p := range s.pending {
 		requests = append(requests, p.request)
 	}
 	var current *protocol.RunningTurn
-	if !s.turnStarted.IsZero() {
+	if !s.TurnStarted.IsZero() {
 		spent := s.turnUsage
-		current = &protocol.RunningTurn{ClientMessageID: s.turn, StartedAt: s.turnStarted, Usage: &spent}
+		current = &protocol.RunningTurn{ClientMessageID: s.Turn, StartedAt: s.TurnStarted, Usage: &spent}
 	}
 	return chat.LiveState{
 		Pending: requests, ContextUsage: s.contextUsage,
@@ -113,20 +77,9 @@ func (s *session) liveState() chat.LiveState {
 }
 
 func (s *session) process() *process {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.proc
-}
-
-// idleSince reports how long the session has had no process work, and whether
-// it is safe to reap: a thread waiting on the owner is not idle.
-func (s *session) idleSince() (time.Duration, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.proc == nil || s.state != protocol.StateIdle {
-		return 0, false
-	}
-	return time.Since(s.lastActive), true
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	return s.Proc
 }
 
 // --- lifecycle ---
@@ -139,37 +92,37 @@ func (s *session) ensureRunning(ctx context.Context, rec chat.ThreadRecord) (*pr
 }
 
 func (s *session) startProcess(ctx context.Context, rec chat.ThreadRecord) (*process, error) {
-	s.setState(protocol.StateStarting)
+	s.SetState(protocol.StateStarting)
 	proc, err := start(s.launcher(rec, rec.NativeID != ""), handlers{
 		onEvent:     s.onEvent,
 		onUIRequest: s.onUIRequest,
 		onExit:      s.onExit,
 	})
 	if err != nil {
-		s.setState(protocol.StateIdle)
+		s.SetState(protocol.StateIdle)
 		return nil, protocol.Errorf(protocol.CodeAgentUnavailable, "%v", err)
 	}
-	s.mu.Lock()
-	s.proc = proc
-	s.mu.Unlock()
+	s.Mu.Lock()
+	s.Proc = proc
+	s.Mu.Unlock()
 
 	// get_state is the handshake: it proves pi is up, and it names the
 	// session file, the model and the thinking level pi actually came up
 	// with, which the row then follows.
 	raw, err := proc.request(ctx, map[string]any{"type": "get_state"}, startupTimeout)
 	if err != nil {
-		s.stopProcess()
-		s.setState(protocol.StateIdle)
+		s.StopProcess((*process).Stop)
+		s.SetState(protocol.StateIdle)
 		return nil, protocol.Errorf(protocol.CodeAgentUnavailable, "pi did not start: %v", err)
 	}
 	var state sessionState
 	if err := json.Unmarshal(raw, &state); err != nil {
-		s.stopProcess()
-		s.setState(protocol.StateIdle)
+		s.StopProcess((*process).Stop)
+		s.SetState(protocol.StateIdle)
 		return nil, protocol.Errorf(protocol.CodeAgentUnavailable, "pi returned a state this build cannot read: %v", err)
 	}
 	s.reconcile(state)
-	s.setState(protocol.StateIdle)
+	s.SetState(protocol.StateIdle)
 	return proc, nil
 }
 
@@ -178,12 +131,12 @@ func (s *session) startProcess(ctx context.Context, rec chat.ThreadRecord) (*pro
 // cannot do and refuses a model it does not know, so after every start and
 // every option change the row is corrected from what pi reports.
 func (s *session) reconcile(state sessionState) {
-	s.mu.Lock()
+	s.Mu.Lock()
 	if state.Model != nil {
 		s.contextWindow = state.Model.ContextWindow
 	}
-	s.mu.Unlock()
-	s.deps.Registry.Update(s.threadID, func(rec *chat.ThreadRecord) {
+	s.Mu.Unlock()
+	s.Deps.Registry.Update(s.ThreadID, func(rec *chat.ThreadRecord) {
 		if state.SessionFile != "" {
 			rec.NativeID = state.SessionFile
 		}
@@ -196,28 +149,11 @@ func (s *session) reconcile(state sessionState) {
 	})
 }
 
-func (s *session) stopProcess() {
-	s.mu.Lock()
-	proc := s.proc
-	s.proc = nil
-	s.mu.Unlock()
-	if proc != nil {
-		proc.Stop()
-	}
-}
-
-func (s *session) close() { s.stopProcess() }
-
 // onExit fires when the subprocess is gone. A death mid-turn is a fatal stream
 // error the client reconnects from; a death while idle is invisible, because
 // the next prompt starts a fresh process on the same session file.
 func (s *session) onExit(err error) {
-	s.mu.Lock()
-	wasRunning := s.running
-	s.proc = nil
-	s.turn, s.running, s.interrupted = "", false, false
-	s.turnStarted = time.Time{}
-	s.mu.Unlock()
+	wasRunning := s.ResetTurn()
 
 	s.cancelPending()
 	if wasRunning {
@@ -225,28 +161,28 @@ func (s *session) onExit(err error) {
 		if err != nil {
 			message = err.Error()
 		}
-		s.publish(protocol.StreamError(s.threadID, protocol.ErrHarnessExited, message, true))
+		s.Publish(protocol.StreamError(s.ThreadID, protocol.ErrHarnessExited, message, true))
 	}
-	s.setState(protocol.StateIdle)
+	s.SetState(protocol.StateIdle)
 }
 
 // --- commands ---
 
 func (s *session) prompt(ctx context.Context, rec chat.ThreadRecord, cmd protocol.ClientCommand) error {
-	s.mu.Lock()
-	if s.running {
-		s.mu.Unlock()
+	s.Mu.Lock()
+	if s.Running {
+		s.Mu.Unlock()
 		return protocol.Errorf(protocol.CodeThreadBusy, "a turn is already running")
 	}
 	// The turn is claimed before the process is even up: a second prompt
 	// racing this one is refused as busy, and the echo pi sends back for
 	// this prompt is the turn's first user message whatever else arrives.
-	s.turn, s.running, s.interrupted, s.echoed = cmd.ClientMessageID, true, false, false
+	s.Turn, s.Running, s.Interrupted, s.echoed = cmd.ClientMessageID, true, false, false
 	s.turnUsage, s.turnCost, s.turnFailed = protocol.Usage{}, 0, false
-	s.turnStarted = time.Now().UTC()
-	started := s.turnStarted
-	s.lastActive = time.Now()
-	s.mu.Unlock()
+	s.TurnStarted = time.Now().UTC()
+	started := s.TurnStarted
+	s.LastActive = time.Now()
+	s.Mu.Unlock()
 
 	proc, err := s.ensureRunning(ctx, rec)
 	if err != nil {
@@ -263,27 +199,27 @@ func (s *session) prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 		s.abandonTurn()
 		return protocol.Errorf(protocol.CodeAgentUnavailable, "pi refused the prompt: %v", err)
 	}
-	s.setState(protocol.StateRunning)
-	s.publish(protocol.TurnStarted(s.threadID, cmd.ClientMessageID, started))
+	s.SetState(protocol.StateRunning)
+	s.Publish(protocol.TurnStarted(s.ThreadID, cmd.ClientMessageID, started))
 	return nil
 }
 
 // abandonTurn gives up a turn pi never accepted; no event of it was published.
 func (s *session) abandonTurn() {
-	s.mu.Lock()
-	s.turn, s.running, s.interrupted = "", false, false
-	s.turnStarted = time.Time{}
-	s.mu.Unlock()
-	s.setState(protocol.StateIdle)
+	s.Mu.Lock()
+	s.Turn, s.Running, s.Interrupted = "", false, false
+	s.TurnStarted = time.Time{}
+	s.Mu.Unlock()
+	s.SetState(protocol.StateIdle)
 }
 
 func (s *session) interrupt(ctx context.Context) error {
-	s.mu.Lock()
-	proc, running := s.proc, s.running
+	s.Mu.Lock()
+	proc, running := s.Proc, s.Running
 	if running {
-		s.interrupted = true
+		s.Interrupted = true
 	}
-	s.mu.Unlock()
+	s.Mu.Unlock()
 	if proc == nil || !running {
 		return nil
 	}
@@ -345,25 +281,25 @@ func (s *session) applyOptions(ctx context.Context, rec chat.ThreadRecord) error
 }
 
 func (s *session) respond(requestID string, decision protocol.InteractionDecision) error {
-	s.mu.Lock()
+	s.Mu.Lock()
 	p, ok := s.pending[requestID]
 	delete(s.pending, requestID)
-	proc, running := s.proc, s.running
-	s.mu.Unlock()
+	proc, running := s.Proc, s.Running
+	s.Mu.Unlock()
 	if !ok {
 		return protocol.Errorf(protocol.CodeInteractionNotPending, "no pending interaction %s", requestID)
 	}
 	if proc == nil {
-		s.publish(protocol.InteractionResolved(s.threadID, requestID, nil))
+		s.Publish(protocol.InteractionResolved(s.ThreadID, requestID, nil))
 		return protocol.Errorf(protocol.CodeAgentUnavailable, "%v", harness.ErrGone)
 	}
 	if err := proc.send(uiResponse(requestID, p.method, decision)); err != nil {
-		s.publish(protocol.InteractionResolved(s.threadID, requestID, nil))
+		s.Publish(protocol.InteractionResolved(s.ThreadID, requestID, nil))
 		return protocol.Errorf(protocol.CodeAgentUnavailable, "cannot answer pi: %v", err)
 	}
-	s.publish(protocol.InteractionResolved(s.threadID, requestID, &decision))
+	s.Publish(protocol.InteractionResolved(s.ThreadID, requestID, &decision))
 	if running {
-		s.setState(protocol.StateRunning)
+		s.SetState(protocol.StateRunning)
 	}
 	return nil
 }
@@ -372,25 +308,25 @@ func (s *session) respond(requestID string, decision protocol.InteractionDecisio
 // finished turn or a dead process does to them. The extension sees each one
 // as cancelled, which is its default answer.
 func (s *session) cancelPending() {
-	s.mu.Lock()
+	s.Mu.Lock()
 	waiting := s.pending
 	s.pending = map[string]*pending{}
-	proc := s.proc
-	s.mu.Unlock()
+	proc := s.Proc
+	s.Mu.Unlock()
 	for id := range waiting {
 		if proc != nil {
 			_ = proc.send(map[string]any{"type": "extension_ui_response", "id": id, "cancelled": true})
 		}
-		s.publish(protocol.InteractionResolved(s.threadID, id, nil))
+		s.Publish(protocol.InteractionResolved(s.ThreadID, id, nil))
 	}
 }
 
 // --- incoming ---
 
 func (s *session) onEvent(kind string, raw json.RawMessage) {
-	s.mu.Lock()
-	s.lastActive = time.Now()
-	s.mu.Unlock()
+	s.Mu.Lock()
+	s.LastActive = time.Now()
+	s.Mu.Unlock()
 
 	switch kind {
 	case "agent_start":
@@ -419,18 +355,18 @@ func (s *session) onEvent(kind string, raw json.RawMessage) {
 // any other turn, with an empty client_message_id saying it was not the
 // owner's.
 func (s *session) openTurn() {
-	s.mu.Lock()
-	if s.running {
-		s.mu.Unlock()
+	s.Mu.Lock()
+	if s.Running {
+		s.Mu.Unlock()
 		return
 	}
-	s.turn, s.running, s.interrupted, s.echoed = "", true, false, false
+	s.Turn, s.Running, s.Interrupted, s.echoed = "", true, false, false
 	s.turnUsage, s.turnCost, s.turnFailed = protocol.Usage{}, 0, false
-	s.turnStarted = time.Now().UTC()
-	started := s.turnStarted
-	s.mu.Unlock()
-	s.publish(protocol.TurnStarted(s.threadID, "", started))
-	s.setState(protocol.StateRunning)
+	s.TurnStarted = time.Now().UTC()
+	started := s.TurnStarted
+	s.Mu.Unlock()
+	s.Publish(protocol.TurnStarted(s.ThreadID, "", started))
+	s.SetState(protocol.StateRunning)
 }
 
 type messageEvent struct {
@@ -442,10 +378,10 @@ func (s *session) onMessageStart(raw json.RawMessage) {
 	if json.Unmarshal(raw, &env) != nil || env.Message.Role != "assistant" {
 		return
 	}
-	s.mu.Lock()
+	s.Mu.Lock()
 	s.messageID = env.Message.id()
 	s.blockTools = map[int]string{}
-	s.mu.Unlock()
+	s.Mu.Unlock()
 }
 
 // updateEvent is a message_update as pi writes it over RPC: the delta alone,
@@ -470,30 +406,30 @@ func (s *session) onMessageUpdate(raw json.RawMessage) {
 		return
 	}
 	event := env.Event
-	s.mu.Lock()
+	s.Mu.Lock()
 	if event.Type == "toolcall_start" {
 		s.blockTools[event.ContentIndex] = event.ID
 	}
 	messageID, toolUseID := s.messageID, s.blockTools[event.ContentIndex]
-	s.mu.Unlock()
+	s.Mu.Unlock()
 
 	switch event.Type {
 	case "text_delta":
-		s.publish(protocol.TextDelta(s.threadID, messageID, event.ContentIndex, event.Delta, nil))
+		s.Publish(protocol.TextDelta(s.ThreadID, messageID, event.ContentIndex, event.Delta, nil))
 	case "thinking_delta":
-		s.publish(protocol.ThinkingDelta(s.threadID, messageID, event.ContentIndex, event.Delta, nil))
+		s.Publish(protocol.ThinkingDelta(s.ThreadID, messageID, event.ContentIndex, event.Delta, nil))
 	case "toolcall_start":
-		s.publish(protocol.ToolUseStart(s.threadID, messageID, event.ContentIndex, event.ID, event.ToolName, toolKind(event.ToolName), nil))
+		s.Publish(protocol.ToolUseStart(s.ThreadID, messageID, event.ContentIndex, event.ID, event.ToolName, toolKind(event.ToolName), nil))
 	case "toolcall_delta":
 		if toolUseID != "" {
-			s.publish(protocol.ToolInputDelta(s.threadID, toolUseID, event.Delta))
+			s.Publish(protocol.ToolInputDelta(s.ThreadID, toolUseID, event.Delta))
 		}
 	case "toolcall_end":
 		input := event.ToolCall.Arguments
 		if len(input) == 0 {
 			input = json.RawMessage("{}")
 		}
-		s.publish(protocol.ToolUseEnd(s.threadID, event.ToolCall.ID, input))
+		s.Publish(protocol.ToolUseEnd(s.ThreadID, event.ToolCall.ID, input))
 	}
 }
 
@@ -504,7 +440,7 @@ func (s *session) onMessageUpdate(raw json.RawMessage) {
 func (s *session) onMessageEnd(raw json.RawMessage) {
 	var env messageEvent
 	if json.Unmarshal(raw, &env) != nil {
-		s.publish(protocol.StreamError(s.threadID, protocol.ErrUnrenderable, "unreadable message from pi", false))
+		s.Publish(protocol.StreamError(s.ThreadID, protocol.ErrUnrenderable, "unreadable message from pi", false))
 		return
 	}
 	m := env.Message
@@ -512,12 +448,12 @@ func (s *session) onMessageEnd(raw json.RawMessage) {
 	var clientMessageID *string
 	var window *protocol.ContextUsage
 	var spent *protocol.Usage
-	s.mu.Lock()
-	turn := s.turn
+	s.Mu.Lock()
+	turn := s.Turn
 	switch m.Role {
 	case "user":
-		if !s.echoed && s.turn != "" {
-			clientMessageID = protocol.Ptr(s.turn)
+		if !s.echoed && s.Turn != "" {
+			clientMessageID = protocol.Ptr(s.Turn)
 		}
 		s.echoed = true
 	case "assistant":
@@ -550,23 +486,23 @@ func (s *session) onMessageEnd(raw json.RawMessage) {
 	case "toolResult":
 		delete(s.toolOutput, m.ToolCallID)
 	}
-	s.mu.Unlock()
+	s.Mu.Unlock()
 
-	if entry, ok := messageEntry(s.threadID, m, clientMessageID); ok {
-		s.publish(entry)
+	if entry, ok := messageEntry(s.ThreadID, m, clientMessageID); ok {
+		s.Publish(entry)
 	}
 	if m.Role != "assistant" {
 		return
 	}
 	if m.StopReason == "error" {
 		message := cmp.Or(m.ErrorMessage, "pi reported an error without a message")
-		s.publish(protocol.StreamError(s.threadID, classify(message), message, false))
+		s.Publish(protocol.StreamError(s.ThreadID, classify(message), message, false))
 	}
 	if window != nil {
-		s.publish(protocol.ContextUsageChanged(s.threadID, *window))
+		s.Publish(protocol.ContextUsageChanged(s.ThreadID, *window))
 	}
 	if spent != nil {
-		s.publish(protocol.TurnUsage(s.threadID, turn, *spent))
+		s.Publish(protocol.TurnUsage(s.ThreadID, turn, *spent))
 	}
 }
 
@@ -593,10 +529,10 @@ func (s *session) onToolUpdate(raw json.RawMessage) {
 	}
 	snapshot := text.String()
 
-	s.mu.Lock()
+	s.Mu.Lock()
 	previous := s.toolOutput[env.ToolCallID]
 	s.toolOutput[env.ToolCallID] = snapshot
-	s.mu.Unlock()
+	s.Mu.Unlock()
 
 	delta := snapshot
 	if strings.HasPrefix(snapshot, previous) {
@@ -605,7 +541,7 @@ func (s *session) onToolUpdate(raw json.RawMessage) {
 	if delta == "" {
 		return
 	}
-	s.publish(protocol.ToolOutputDelta(s.threadID, env.ToolCallID, delta))
+	s.Publish(protocol.ToolOutputDelta(s.ThreadID, env.ToolCallID, delta))
 }
 
 // onSettled closes the turn. agent_settled is pi's word that nothing more
@@ -614,15 +550,15 @@ func (s *session) onToolUpdate(raw json.RawMessage) {
 func (s *session) onSettled() {
 	s.cancelPending()
 
-	s.mu.Lock()
-	if !s.running {
-		s.mu.Unlock()
+	s.Mu.Lock()
+	if !s.Running {
+		s.Mu.Unlock()
 		return
 	}
-	turn := s.turn
+	turn := s.Turn
 	status := protocol.TurnCompleted
 	switch {
-	case s.interrupted:
+	case s.Interrupted:
 		status = protocol.TurnInterrupted
 	case s.turnFailed:
 		status = protocol.TurnFailed
@@ -630,17 +566,17 @@ func (s *session) onSettled() {
 	spent, cost := s.turnUsage, s.turnCost
 	summary := protocol.TurnSummary{
 		Status: status, Usage: &spent, CostUSD: &cost,
-		StartedAt: s.turnStarted, FinishedAt: time.Now().UTC(),
+		StartedAt: s.TurnStarted, FinishedAt: time.Now().UTC(),
 	}
 	s.lastTurn = &summary
-	s.turnStarted = time.Time{}
-	s.turn, s.running, s.interrupted, s.messageID = "", false, false, ""
+	s.TurnStarted = time.Time{}
+	s.Turn, s.Running, s.Interrupted, s.messageID = "", false, false, ""
 	s.blockTools = map[int]string{}
-	s.mu.Unlock()
+	s.Mu.Unlock()
 
-	s.publish(protocol.TurnFinished(s.threadID, turn, summary))
-	s.setState(protocol.StateIdle)
-	s.deps.Registry.Touch(s.threadID)
+	s.Publish(protocol.TurnFinished(s.ThreadID, turn, summary))
+	s.SetState(protocol.StateIdle)
+	s.Deps.Registry.Touch(s.ThreadID)
 }
 
 type compactionEvent struct {
@@ -660,21 +596,21 @@ func (s *session) onCompaction(raw json.RawMessage) {
 	if env.Reason == "manual" {
 		reason = protocol.CompactManual
 	}
-	s.publish(protocol.ContextBoundary(s.threadID, reason, protocol.Ptr(env.Result.TokensBefore)))
+	s.Publish(protocol.ContextBoundary(s.ThreadID, reason, protocol.Ptr(env.Result.TokensBefore)))
 
 	if env.Result.EstimatedTokensAfter == nil {
 		return
 	}
-	s.mu.Lock()
+	s.Mu.Lock()
 	if s.contextUsage == nil {
-		s.mu.Unlock()
+		s.Mu.Unlock()
 		return
 	}
 	usage := *s.contextUsage
 	usage.TotalTokens = *env.Result.EstimatedTokensAfter
 	s.contextUsage = &usage
-	s.mu.Unlock()
-	s.publish(protocol.ContextUsageChanged(s.threadID, usage))
+	s.Mu.Unlock()
+	s.Publish(protocol.ContextUsageChanged(s.ThreadID, usage))
 }
 
 type retryEvent struct {
@@ -691,7 +627,7 @@ func (s *session) onRetry(raw json.RawMessage) {
 	if json.Unmarshal(raw, &env) != nil {
 		return
 	}
-	s.publish(protocol.Notice(s.threadID, protocol.NoticeRateLimit,
+	s.Publish(protocol.Notice(s.ThreadID, protocol.NoticeRateLimit,
 		fmt.Sprintf("%s; retrying in %ds (attempt %d/%d)", env.ErrorMessage, env.DelayMs/1000, env.Attempt, env.MaxAttempts)))
 }
 
@@ -704,7 +640,7 @@ func (s *session) onThinkingChanged(raw json.RawMessage) {
 	if json.Unmarshal(raw, &env) != nil || env.Level == "" {
 		return
 	}
-	s.deps.Registry.Update(s.threadID, func(rec *chat.ThreadRecord) { rec.Options.Set("thinking", env.Level) })
+	s.Deps.Registry.Update(s.ThreadID, func(rec *chat.ThreadRecord) { rec.Options.Set("thinking", env.Level) })
 }
 
 // onUIRequest turns an extension's dialog into a question the owner answers
@@ -716,9 +652,9 @@ func (s *session) onUIRequest(raw json.RawMessage) {
 		return
 	}
 	request := protocol.InteractionRequest{RequestID: req.ID, CreatedAt: time.Now(), Payload: req.question()}
-	s.mu.Lock()
+	s.Mu.Lock()
 	s.pending[req.ID] = &pending{request: request, method: req.Method}
-	s.mu.Unlock()
-	s.publish(protocol.InteractionRequested(s.threadID, request))
-	s.setState(protocol.StateWaitingInput)
+	s.Mu.Unlock()
+	s.Publish(protocol.InteractionRequested(s.ThreadID, request))
+	s.SetState(protocol.StateWaitingInput)
 }

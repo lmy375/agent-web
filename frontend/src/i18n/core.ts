@@ -34,6 +34,13 @@ export class LocalizedError extends Error {
   }
 }
 
+/** Anything thrown becomes something the UI can render: an Error or string
+ *  already carries its message; any other value falls back to its key. */
+export function asDisplayError(error: unknown, fallback: TranslationKey): DisplayError {
+  if (error instanceof Error || typeof error === 'string') return error
+  return new LocalizedError(fallback)
+}
+
 export function errorMessage(locale: Locale, error: DisplayError): string {
   if (error instanceof LocalizedError) return translate(locale, error.key, error.params)
   const message = typeof error === 'string' ? error : error.message

@@ -103,6 +103,21 @@ export interface ThreadList {
   next_cursor: string | null
 }
 
+// --- workspace, files and browser ---
+
+export interface ServerConfig { root_dir: string; home_dir: string }
+export interface AuthStatus { password_required: boolean; signed_in: boolean }
+export interface DirListing { path: string; parent: string; dirs: { name: string; path: string }[] }
+export interface FileEntry { name: string; path: string; is_dir: boolean; size: number; modified_at: string }
+export interface FileListing { path: string; entries: FileEntry[] }
+export interface TextFile { path: string; content: string; size: number; modified_at: string }
+export interface BrowserProbe { url: string; embeddable: boolean; reason?: string }
+
+/** A thread whose harness is doing work of its own: starting up or mid-turn. */
+export function isWorking(state: RunState): boolean {
+  return state === 'running' || state === 'starting'
+}
+
 // --- descriptors ---
 
 export interface ModelOption {
@@ -246,6 +261,33 @@ export type ServerEvent =
   | (EventBase & { type: 'background_task_finished'; task_id: string; status: TaskStatus; summary: string })
   | (EventBase & { type: 'notice'; kind: 'rate_limit' | 'account'; message: string })
   | (EventBase & { type: 'error'; code: StreamErrorCode; message: string; fatal: boolean })
+
+/** Every ServerEvent type name once, keyed by the union so a new event cannot
+ *  be added without being listed here. */
+export const SERVER_EVENT_TYPES: { [K in ServerEvent['type']]: K } = {
+  thread_updated: 'thread_updated',
+  thread_deleted: 'thread_deleted',
+  context_usage: 'context_usage',
+  turn_started: 'turn_started',
+  turn_usage: 'turn_usage',
+  turn_finished: 'turn_finished',
+  user_message: 'user_message',
+  assistant_message: 'assistant_message',
+  text_delta: 'text_delta',
+  thinking_delta: 'thinking_delta',
+  tool_use_start: 'tool_use_start',
+  tool_input_delta: 'tool_input_delta',
+  tool_use_end: 'tool_use_end',
+  tool_output_delta: 'tool_output_delta',
+  tool_result: 'tool_result',
+  interaction_request: 'interaction_request',
+  interaction_resolved: 'interaction_resolved',
+  context_boundary: 'context_boundary',
+  background_tasks: 'background_tasks',
+  background_task_finished: 'background_task_finished',
+  notice: 'notice',
+  error: 'error',
+}
 
 export type StreamErrorCode =
   | 'harness_exited' | 'credential' | 'rate_limited'

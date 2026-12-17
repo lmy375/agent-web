@@ -59,18 +59,18 @@ func testSession(t *testing.T) (*session, *[]protocol.ServerEvent, *lineSink) {
 	}
 	s := newSession("pi:thread", deps, nil)
 	sink := &lineSink{}
-	s.proc = &process{Process: harness.New(sink)}
+	s.Proc = &process{Process: harness.New(sink)}
 	return s, &published, sink
 }
 
 // startTurn puts the session where prompt leaves it once pi accepted the
 // prompt, without a process to talk to.
 func startTurn(s *session, clientMessageID string) {
-	s.mu.Lock()
-	s.turn, s.running, s.echoed = clientMessageID, true, false
-	s.state = protocol.StateRunning
+	s.Mu.Lock()
+	s.Turn, s.Running, s.echoed = clientMessageID, true, false
+	s.State = protocol.StateRunning
 	s.contextWindow = 272000
-	s.mu.Unlock()
+	s.Mu.Unlock()
 }
 
 func eventTypes(events []protocol.ServerEvent) []string {
@@ -121,16 +121,16 @@ func TestOwnerPromptIsClaimedOnceAndSteersAreNot(t *testing.T) {
 func TestUnpromptedTurnIsBracketed(t *testing.T) {
 	s, published, _ := testSession(t)
 	s.onEvent("agent_start", json.RawMessage(`{"type":"agent_start"}`))
-	if s.runState() != protocol.StateRunning {
-		t.Fatalf("run state is %q, want running", s.runState())
+	if s.RunState() != protocol.StateRunning {
+		t.Fatalf("run state is %q, want running", s.RunState())
 	}
 	started := find[protocol.TurnStartedEvent](t, *published)
 	if started.ClientMessageID != "" {
 		t.Fatalf("an unprompted turn has no client id: %+v", started)
 	}
 	s.onEvent("agent_settled", json.RawMessage(`{"type":"agent_settled"}`))
-	if s.runState() != protocol.StateIdle {
-		t.Fatalf("run state after settle is %q, want idle", s.runState())
+	if s.RunState() != protocol.StateIdle {
+		t.Fatalf("run state after settle is %q, want idle", s.RunState())
 	}
 }
 
@@ -226,17 +226,17 @@ func TestTurnEndClassification(t *testing.T) {
 		if finished.Summary.Status != protocol.TurnFailed || finished.ClientMessageID != "01JBXQ8G7M4K2P9R3T5V7W9Y1Z" {
 			t.Fatalf("turn finished is %+v", finished)
 		}
-		if s.runState() != protocol.StateIdle {
-			t.Fatalf("run state is %q, want idle", s.runState())
+		if s.RunState() != protocol.StateIdle {
+			t.Fatalf("run state is %q, want idle", s.RunState())
 		}
 	})
 
 	t.Run("an interrupt ends the turn as interrupted without an error", func(t *testing.T) {
 		s, published, sink := testSession(t)
 		startTurn(s, "01JBXQ8G7M4K2P9R3T5V7W9Y1Z")
-		s.mu.Lock()
-		s.interrupted = true // what interrupt() records before asking pi to abort
-		s.mu.Unlock()
+		s.Mu.Lock()
+		s.Interrupted = true // what interrupt() records before asking pi to abort
+		s.Mu.Unlock()
 		s.onEvent("message_end", json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"half"}],"usage":{"input":10,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":12,"cost":{"total":0.001}},"stopReason":"aborted","timestamp":8000}}`))
 		s.onEvent("agent_settled", json.RawMessage(`{"type":"agent_settled"}`))
 
@@ -268,8 +268,8 @@ func TestTurnEndClassification(t *testing.T) {
 		if resolved.RequestID != "d1" || resolved.Decision != nil {
 			t.Fatalf("the dialog should be resolved without a decision: %+v", resolved)
 		}
-		if s.runState() != protocol.StateIdle || len(s.liveState().Pending) != 0 {
-			t.Fatalf("state %q with %d pending", s.runState(), len(s.liveState().Pending))
+		if s.RunState() != protocol.StateIdle || len(s.liveState().Pending) != 0 {
+			t.Fatalf("state %q with %d pending", s.RunState(), len(s.liveState().Pending))
 		}
 	})
 }
@@ -281,8 +281,8 @@ func TestExtensionDialogRoundTrip(t *testing.T) {
 	startTurn(s, "01JBXQ8G7M4K2P9R3T5V7W9Y1Z")
 
 	s.onUIRequest(json.RawMessage(`{"type":"extension_ui_request","id":"d1","method":"confirm","title":"Dangerous!","message":"Allow rm -rf?"}`))
-	if s.runState() != protocol.StateWaitingInput {
-		t.Fatalf("run state is %q, want waiting_input", s.runState())
+	if s.RunState() != protocol.StateWaitingInput {
+		t.Fatalf("run state is %q, want waiting_input", s.RunState())
 	}
 	requested := find[protocol.InteractionRequestEvent](t, *published)
 	question, ok := requested.Request.Payload.(protocol.QuestionPayload)
@@ -309,8 +309,8 @@ func TestExtensionDialogRoundTrip(t *testing.T) {
 	if resolved.RequestID != "d1" || resolved.Decision == nil || resolved.Decision.Type != protocol.DecisionAnswer {
 		t.Fatalf("resolved is %+v", resolved)
 	}
-	if s.runState() != protocol.StateRunning {
-		t.Fatalf("run state is %q, want running again", s.runState())
+	if s.RunState() != protocol.StateRunning {
+		t.Fatalf("run state is %q, want running again", s.RunState())
 	}
 
 	// A dialog still open when the turn settles is cancelled: pi's editor
@@ -336,10 +336,10 @@ func TestExtensionDialogRoundTrip(t *testing.T) {
 // read back: both come from the get_state that follows every option change.
 func TestApplyOptionsReadsBackWhatPiKept(t *testing.T) {
 	s, _, sink := testSession(t)
-	proc := s.proc
+	proc := s.Proc
 	rec := chat.ThreadRecord{ThreadID: "pi:thread", AgentKind: protocol.KindPi, Cwd: t.TempDir(),
 		Options: protocol.ThreadOptions{Model: protocol.Ptr("openai-codex/gpt-5.5"), Settings: map[string]string{"thinking": "max"}}}
-	if err := s.deps.Registry.Put(rec); err != nil {
+	if err := s.Deps.Registry.Put(rec); err != nil {
 		t.Fatal(err)
 	}
 
@@ -376,13 +376,13 @@ func TestApplyOptionsReadsBackWhatPiKept(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("applyOptions: %v", err)
 	}
-	stored, _ := s.deps.Registry.Get("pi:thread")
+	stored, _ := s.Deps.Registry.Get("pi:thread")
 	if stored.Options.Setting("thinking") != "xhigh" || stored.NativeID != "/tmp/s.jsonl" {
 		t.Fatalf("row was not corrected from get_state: %+v", stored)
 	}
-	s.mu.Lock()
+	s.Mu.Lock()
 	window := s.contextWindow
-	s.mu.Unlock()
+	s.Mu.Unlock()
 	if window != 272000 {
 		t.Fatalf("context window is %d", window)
 	}

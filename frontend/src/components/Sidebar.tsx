@@ -5,7 +5,7 @@ import type { CSSProperties } from 'react'
 import { NavLink, useLocation, useMatch, useNavigate } from 'react-router-dom'
 import { ChevronRight, Code2, FolderOpen, PanelLeftClose, Plus, Settings2, Trash2 } from 'lucide-react'
 import { useWorkspace } from '@/store/workspace'
-import type { ThreadSummary } from '@/lib/protocol'
+import { isWorking, type ThreadSummary } from '@/lib/protocol'
 import { AgentMark } from './AgentMark'
 import { ConfirmDialog } from './ConfirmDialog'
 import { NewThread } from './NewThread'
@@ -112,7 +112,7 @@ function ThreadRow({ thread, open }: { thread: ThreadSummary; open: boolean }) {
   const navigate = useNavigate()
   const remove = useWorkspace((s) => s.remove)
   const [confirming, setConfirming] = useState(false)
-  const running = thread.run_state === 'running' || thread.run_state === 'starting'
+  const running = isWorking(thread.run_state)
   // A thread between turns with background work in flight is still busy, and
   // the hollow dot says the harness is working with nobody's turn open.
   const background = thread.run_state === 'background'

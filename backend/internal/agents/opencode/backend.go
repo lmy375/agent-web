@@ -3,11 +3,12 @@ package opencode
 import (
 	"context"
 	"fmt"
-	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/lmy375/agent-web/backend/internal/agents/harness"
 	"github.com/lmy375/agent-web/backend/internal/chat"
 	"github.com/lmy375/agent-web/backend/internal/protocol"
 )
@@ -72,18 +73,16 @@ func newThread() *thread {
 type Backend struct {
 	chat.NoSteer
 	chat.NoBackgroundTasks
+	chat.NoOptions
 	opts Options
 	deps chat.Deps
 
 	mu        sync.Mutex
-	server    *serverProcess
+	server    harness.Lazy[serverProcess]
 	threads   map[string]*thread
 	bySession map[string]string // opencode sessionID -> our thread id
 
-	starting  sync.Mutex
-	runtimeMu sync.Mutex
-	runtime   protocol.AgentRuntimeInfo
-	runtimeAt time.Time
+	runtime harness.RuntimeCache
 }
 
 func New(opts Options, deps chat.Deps) *Backend {
@@ -106,48 +105,20 @@ func (b *Backend) Capabilities() protocol.AgentCapabilities { return capabilitie
 // --- the shared server ---
 
 func (b *Backend) ensureServer(ctx context.Context) (*serverProcess, error) {
-	b.mu.Lock()
-	existing := b.server
-	b.mu.Unlock()
-	if existing != nil {
-		return existing, nil
-	}
-
-	b.starting.Lock()
-	defer b.starting.Unlock()
-	b.mu.Lock()
-	existing = b.server
-	b.mu.Unlock()
-	if existing != nil {
-		return existing, nil
-	}
-
-	cwd := b.opts.DefaultCwd
-	if stat, err := os.Stat(cwd); err != nil || !stat.IsDir() {
-		cwd = os.TempDir()
-	}
-	server, err := spawn(ctx, b.opts.Bin, cwd)
-	if err != nil {
-		return nil, protocol.Errorf(protocol.CodeAgentUnavailable, "%v", err)
-	}
-	b.mu.Lock()
-	b.server = server
-	b.mu.Unlock()
-	go server.subscribe(b.onEvent)
-	return server, nil
+	return b.server.Get(ctx, func(ctx context.Context) (*serverProcess, error) {
+		server, err := spawn(ctx, b.opts.Bin, harness.DefaultCwd(b.opts.DefaultCwd))
+		if err != nil {
+			return nil, protocol.Errorf(protocol.CodeAgentUnavailable, "%v", err)
+		}
+		go server.subscribe(b.onEvent)
+		return server, nil
+	})
 }
 
 // --- runtime probe ---
 
 func (b *Backend) RuntimeInfo(ctx context.Context) protocol.AgentRuntimeInfo {
-	b.runtimeMu.Lock()
-	defer b.runtimeMu.Unlock()
-	if b.runtime.UnavailableReason == nil && !b.runtimeAt.IsZero() && time.Since(b.runtimeAt) < 2*time.Minute {
-		return b.runtime
-	}
-	b.runtime = b.probe(ctx)
-	b.runtimeAt = time.Now()
-	return b.runtime
+	return b.runtime.Get(ctx, b.probe)
 }
 
 func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
@@ -485,10 +456,6 @@ func (b *Backend) Interrupt(ctx context.Context, threadID string) error {
 	return nil
 }
 
-// SetOptions has nothing to push: the agent and the model are arguments of the
-// next prompt, so the stored record already is the change.
-func (b *Backend) SetOptions(context.Context, chat.ThreadRecord) error { return nil }
-
 func (b *Backend) Respond(ctx context.Context, threadID, requestID string, decision protocol.InteractionDecision) error {
 	t, ok := b.thread(threadID)
 	if !ok {
@@ -600,8 +567,8 @@ func (b *Backend) Discard(ctx context.Context, rec chat.ThreadRecord) error {
 	b.mu.Lock()
 	delete(b.threads, rec.ThreadID)
 	delete(b.bySession, rec.NativeID)
-	server := b.server
 	b.mu.Unlock()
+	server := b.server.Current()
 	if server != nil && rec.NativeID != "" {
 		_ = server.request(ctx, "DELETE", "/session/"+rec.NativeID, rec.Cwd, nil, nil)
 	}
@@ -609,23 +576,20 @@ func (b *Backend) Discard(ctx context.Context, rec chat.ThreadRecord) error {
 }
 
 func (b *Backend) Close() {
-	b.mu.Lock()
-	server := b.server
-	b.server = nil
-	b.mu.Unlock()
-	if server != nil {
+	if server := b.server.Take(); server != nil {
 		server.stop()
 	}
 }
 
 func (b *Backend) live(threadID string) (*serverProcess, string, string, bool) {
-	rec, ok := b.deps.Registry.Get(threadID)
-	if !ok || rec.NativeID == "" {
+	rec, err := b.deps.Registry.Get(threadID)
+	if err != nil || rec.NativeID == "" {
 		return nil, "", "", false
 	}
 	b.mu.Lock()
-	server, running := b.server, b.threads[threadID]
+	running := b.threads[threadID]
 	b.mu.Unlock()
+	server := b.server.Current()
 	if server == nil || running == nil {
 		return nil, "", "", false
 	}
@@ -639,11 +603,8 @@ func nativeID(requestID string) string {
 	return native
 }
 
+// sortModels keeps provider-then-model order, so the picker is stable across
+// restarts.
 func sortModels(models []protocol.ModelOption) {
-	// Provider-then-model order, so the picker is stable across restarts.
-	for i := 1; i < len(models); i++ {
-		for j := i; j > 0 && models[j].ID < models[j-1].ID; j-- {
-			models[j], models[j-1] = models[j-1], models[j]
-		}
-	}
+	slices.SortFunc(models, func(a, b protocol.ModelOption) int { return strings.Compare(a.ID, b.ID) })
 }

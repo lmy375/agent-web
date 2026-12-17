@@ -1,24 +1,16 @@
 import { create } from 'zustand'
 import { storage } from '@/lib/utils'
+import { clampWidth, storedWidth, type ResizeMetrics } from '@/lib/width'
 
 export type PanelTab = 'files' | 'terminal' | 'browser'
 
-export const PANEL_WIDTH = { min: 300, max: 760, default: 400, step: 16 } as const
+export const PANEL_WIDTH: ResizeMetrics = { min: 300, max: 760, default: 400, step: 16 }
 
 const keys = {
   open: 'agent-web.panel-open',
   tab: 'agent-web.panel-tab',
   width: 'agent-web.panel-width',
   browserUrl: 'agent-web.browser-url',
-}
-
-function clamp(width: number): number {
-  return Math.round(Math.min(Math.max(width, PANEL_WIDTH.min), PANEL_WIDTH.max))
-}
-
-function storedWidth(): number {
-  const saved = Number(storage.get(keys.width))
-  return clamp(saved > 0 ? saved : PANEL_WIDTH.default)
 }
 
 function storedTab(): PanelTab {
@@ -50,7 +42,7 @@ interface PanelState {
 export const usePanel = create<PanelState>((set, get) => ({
   open: storage.get(keys.open) !== 'false',
   tab: storedTab(),
-  width: storedWidth(),
+  width: storedWidth(keys.width, PANEL_WIDTH),
   browserUrl: storage.get(keys.browserUrl) ?? '',
   browserSeq: 0,
   terminalCommand: null,
@@ -68,10 +60,10 @@ export const usePanel = create<PanelState>((set, get) => ({
     set({ tab })
   },
   setWidth(width) {
-    set({ width: clamp(width) })
+    set({ width: clampWidth(PANEL_WIDTH, width) })
   },
   commitWidth(width) {
-    const next = clamp(width)
+    const next = clampWidth(PANEL_WIDTH, width)
     storage.set(keys.width, String(next))
     set({ width: next })
   },

@@ -4,10 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
-	"sync"
 	"time"
 
+	"github.com/lmy375/agent-web/backend/internal/agents/harness"
 	"github.com/lmy375/agent-web/backend/internal/chat"
 	"github.com/lmy375/agent-web/backend/internal/protocol"
 )
@@ -31,10 +30,6 @@ var capabilities = protocol.AgentCapabilities{
 var thinkingLevels = protocol.OptionGroup{ID: "thinking", Label: "thinking",
 	Options: protocol.Choices("off", "minimal", "low", "medium", "high", "xhigh", "max")}
 
-// runtimeTTL is how long a probe's answer is reused. The model list only
-// changes when the owner signs in to another provider or edits models.json.
-const runtimeTTL = 2 * time.Minute
-
 type Options struct {
 	// Bin is the pi executable; empty looks it up on PATH.
 	Bin string
@@ -52,13 +47,8 @@ type Backend struct {
 	opts Options
 	deps chat.Deps
 
-	mu       sync.Mutex
-	sessions map[string]*session
-
-	runtimeMu   sync.Mutex
-	runtime     protocol.AgentRuntimeInfo
-	runtimeAt   time.Time
-	runtimeOnce bool
+	sessions *harness.Sessions[*session]
+	runtime  harness.RuntimeCache
 
 	stop chan struct{}
 }
@@ -74,10 +64,12 @@ func New(opts Options, deps chat.Deps) *Backend {
 		NoBackgroundTasks: chat.NoBackgroundTasks{AgentKind: protocol.KindPi},
 		opts:              opts,
 		deps:              deps,
-		sessions:          map[string]*session{},
+		sessions:          harness.NewSessions[*session](),
 		stop:              make(chan struct{}),
 	}
-	go b.reapIdle()
+	go b.sessions.Reap(b.stop, 30*time.Second, opts.IdleTimeout,
+		func(s *session) (time.Duration, bool) { return s.IdleSince() },
+		func(s *session) { s.StopProcess((*process).Stop) })
 	return b
 }
 
@@ -92,14 +84,7 @@ func (b *Backend) Capabilities() protocol.AgentCapabilities { return capabilitie
 // defaults and its commands. A failure is an UnavailableReason, never an
 // error: one broken kind must not hide the others.
 func (b *Backend) RuntimeInfo(ctx context.Context) protocol.AgentRuntimeInfo {
-	b.runtimeMu.Lock()
-	defer b.runtimeMu.Unlock()
-	if b.runtimeOnce && time.Since(b.runtimeAt) < runtimeTTL && b.runtime.UnavailableReason == nil {
-		return b.runtime
-	}
-	b.runtime = b.probe(ctx)
-	b.runtimeAt, b.runtimeOnce = time.Now(), true
-	return b.runtime
+	return b.runtime.Get(ctx, b.probe)
 }
 
 func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
@@ -110,14 +95,11 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 		Groups:     []protocol.OptionGroup{thinkingLevels},
 		Commands:   []protocol.SlashCommandInfo{},
 	}
-	if _, err := exec.LookPath(b.opts.Bin); err != nil {
+	if !harness.OnPath(b.opts.Bin) {
 		info.UnavailableReason = protocol.Ptr("the `pi` CLI is not on PATH; install it with `npm i -g @earendil-works/pi-coding-agent` or set AGENT_WEB_PI_PATH")
 		return info
 	}
-	cwd := b.opts.DefaultCwd
-	if stat, err := os.Stat(cwd); err != nil || !stat.IsDir() {
-		cwd = os.TempDir()
-	}
+	cwd := harness.DefaultCwd(b.opts.DefaultCwd)
 	// --no-session keeps the probe out of the owner's session list.
 	proc, err := start(launch{bin: b.opts.Bin, args: []string{"--mode", "rpc", "--no-session"}, cwd: cwd}, handlers{
 		onEvent:     func(string, json.RawMessage) {},
@@ -213,38 +195,25 @@ func (b *Backend) launcher(rec chat.ThreadRecord, resume bool) launch {
 	// pi's RPC has set_model and set_thinking_level and nothing for the system
 	// prompt, so this is the only way in -- which is also why the thread keeps
 	// the prompt it was created with across every relaunch.
-	switch rec.SystemPrompt.Mode {
-	case protocol.SystemPromptReplace:
-		args = append(args, "--system-prompt", rec.SystemPrompt.Text)
-	case protocol.SystemPromptAppend:
-		args = append(args, "--append-system-prompt", rec.SystemPrompt.Text)
-	}
+	args = harness.SystemPromptArgs(args, rec.SystemPrompt)
 	return launch{bin: b.opts.Bin, args: args, cwd: rec.Cwd}
 }
 
 // --- threads ---
 
 func (b *Backend) session(threadID string) (*session, bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	s, ok := b.sessions[threadID]
-	return s, ok
+	return b.sessions.Get(threadID)
 }
 
 func (b *Backend) orCreate(threadID string) *session {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if s, ok := b.sessions[threadID]; ok {
-		return s
-	}
-	s := newSession(threadID, b.deps, b.launcher)
-	b.sessions[threadID] = s
-	return s
+	return b.sessions.OrCreate(threadID, func() *session {
+		return newSession(threadID, b.deps, b.launcher)
+	})
 }
 
 func (b *Backend) RunState(threadID string) protocol.ThreadRunState {
 	if s, ok := b.session(threadID); ok {
-		return s.runState()
+		return s.RunState()
 	}
 	return protocol.StateIdle
 }
@@ -300,12 +269,8 @@ func (b *Backend) Respond(_ context.Context, threadID, requestID string, d proto
 }
 
 func (b *Backend) Discard(_ context.Context, rec chat.ThreadRecord) error {
-	b.mu.Lock()
-	s, ok := b.sessions[rec.ThreadID]
-	delete(b.sessions, rec.ThreadID)
-	b.mu.Unlock()
-	if ok {
-		s.close()
+	if s, ok := b.sessions.Delete(rec.ThreadID); ok {
+		s.StopProcess((*process).Stop)
 	}
 	if rec.NativeID == "" {
 		return nil
@@ -318,39 +283,7 @@ func (b *Backend) Discard(_ context.Context, rec chat.ThreadRecord) error {
 
 func (b *Backend) Close() {
 	close(b.stop)
-	b.mu.Lock()
-	sessions := make([]*session, 0, len(b.sessions))
-	for _, s := range b.sessions {
-		sessions = append(sessions, s)
-	}
-	b.sessions = map[string]*session{}
-	b.mu.Unlock()
-	for _, s := range sessions {
-		s.close()
-	}
-}
-
-// reapIdle stops subprocesses nobody is using. The thread stays in the
-// directory and its next prompt resumes it, so this is invisible to the owner.
-func (b *Backend) reapIdle() {
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-b.stop:
-			return
-		case <-ticker.C:
-			b.mu.Lock()
-			candidates := make([]*session, 0, len(b.sessions))
-			for _, s := range b.sessions {
-				candidates = append(candidates, s)
-			}
-			b.mu.Unlock()
-			for _, s := range candidates {
-				if idle, ok := s.idleSince(); ok && idle > b.opts.IdleTimeout {
-					s.stopProcess()
-				}
-			}
-		}
+	for _, s := range b.sessions.TakeAll() {
+		s.StopProcess((*process).Stop)
 	}
 }

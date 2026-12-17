@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"sync"
 	"time"
 
+	"github.com/lmy375/agent-web/backend/internal/agents/harness"
 	"github.com/lmy375/agent-web/backend/internal/chat"
 	"github.com/lmy375/agent-web/backend/internal/protocol"
 )
@@ -31,10 +31,6 @@ var capabilities = protocol.AgentCapabilities{
 var permissionModes = protocol.OptionGroup{ID: "permission-mode", Label: "permission-mode",
 	Options: protocol.Choices("acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan")}
 
-// runtimeTTL is how long a probe's answer is reused. The model and command
-// lists only change when the owner edits settings or installs a plugin.
-const runtimeTTL = 2 * time.Minute
-
 type Options struct {
 	// Bin is the claude executable; empty looks it up on PATH.
 	Bin string
@@ -54,14 +50,11 @@ type Backend struct {
 	opts Options
 	deps chat.Deps
 
-	mu       sync.Mutex
-	sessions map[string]*session
+	sessions *harness.Sessions[*session]
 
-	runtimeMu   sync.Mutex
-	runtime     protocol.AgentRuntimeInfo
-	resolved    []resolvedModel
-	runtimeAt   time.Time
-	runtimeOnce bool
+	runtime    harness.RuntimeCache
+	resolvedMu sync.Mutex
+	resolved   []resolvedModel
 
 	stop chan struct{}
 }
@@ -77,10 +70,12 @@ func New(opts Options, deps chat.Deps) *Backend {
 		NoSteer:  chat.NoSteer{AgentKind: protocol.KindClaudeCode},
 		opts:     opts,
 		deps:     deps,
-		sessions: map[string]*session{},
+		sessions: harness.NewSessions[*session](),
 		stop:     make(chan struct{}),
 	}
-	go b.reapIdle()
+	go b.sessions.Reap(b.stop, 30*time.Second, opts.IdleTimeout,
+		func(s *session) (time.Duration, bool) { return s.IdleSince() },
+		func(s *session) { s.StopProcess((*process).Stop) })
 	return b
 }
 
@@ -95,14 +90,7 @@ func (b *Backend) Capabilities() protocol.AgentCapabilities { return capabilitie
 // the only way to ask the CLI for its model and command lists. A failure is an
 // UnavailableReason, never an error: one broken kind must not hide the others.
 func (b *Backend) RuntimeInfo(ctx context.Context) protocol.AgentRuntimeInfo {
-	b.runtimeMu.Lock()
-	defer b.runtimeMu.Unlock()
-	if b.runtimeOnce && time.Since(b.runtimeAt) < runtimeTTL && b.runtime.UnavailableReason == nil {
-		return b.runtime
-	}
-	b.runtime = b.probe(ctx)
-	b.runtimeAt, b.runtimeOnce = time.Now(), true
-	return b.runtime
+	return b.runtime.Get(ctx, b.probe)
 }
 
 func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
@@ -117,15 +105,12 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 		Groups:     []protocol.OptionGroup{permissionModes},
 		Commands:   []protocol.SlashCommandInfo{},
 	}
-	if _, err := exec.LookPath(b.opts.Bin); err != nil {
+	if !harness.OnPath(b.opts.Bin) {
 		info.UnavailableReason = protocol.Ptr("the `claude` CLI is not on PATH; install Claude Code or set AGENT_WEB_CLAUDE_PATH")
 		return info
 	}
 
-	cwd := b.opts.DefaultCwd
-	if stat, err := os.Stat(cwd); err != nil || !stat.IsDir() {
-		cwd = os.TempDir()
-	}
+	cwd := harness.DefaultCwd(b.opts.DefaultCwd)
 	// --no-session-persistence keeps the probe out of the owner's session list.
 	spec := launch{
 		bin: b.opts.Bin, cwd: cwd, env: b.env(),
@@ -162,9 +147,11 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 		return info
 	}
 	info.Models = server.modelOptions()
-	// RuntimeInfo holds runtimeMu across this call, so the resolved models and
-	// the list they belong to are replaced together.
+	// The resolved models and the list they belong to are replaced together
+	// under resolvedMu, which selectedModel reads them under.
+	b.resolvedMu.Lock()
 	b.resolved = server.resolvedModels()
+	b.resolvedMu.Unlock()
 	info.Groups = server.optionGroups()
 	info.Commands = server.slashCommands()
 	if server.CurrentPermissionMode != "" {
@@ -206,12 +193,7 @@ func (b *Backend) launcher(rec chat.ThreadRecord, resume bool) launch {
 	// The thread's prompt never changes, so --system-prompt-snapshot is left
 	// at its default: what the CLI records on the first request and replays on
 	// every resume is the same text this flag carries anyway.
-	switch rec.SystemPrompt.Mode {
-	case protocol.SystemPromptReplace:
-		args = append(args, "--system-prompt", rec.SystemPrompt.Text)
-	case protocol.SystemPromptAppend:
-		args = append(args, "--append-system-prompt", rec.SystemPrompt.Text)
-	}
+	args = harness.SystemPromptArgs(args, rec.SystemPrompt)
 	if resume && rec.NativeID != "" {
 		args = append(args, "--resume="+rec.NativeID)
 	} else {
@@ -227,8 +209,8 @@ func (b *Backend) launcher(rec chat.ThreadRecord, resume bool) launch {
 // different model than the row asked for, so the row follows it. An id from no
 // known model leaves the row's selection alone.
 func (b *Backend) selectedModel(reported, current string) string {
-	b.runtimeMu.Lock()
-	defer b.runtimeMu.Unlock()
+	b.resolvedMu.Lock()
+	defer b.resolvedMu.Unlock()
 	for _, m := range b.resolved {
 		if m.value == current && m.model == reported {
 			return current
@@ -245,26 +227,18 @@ func (b *Backend) selectedModel(reported, current string) string {
 // --- threads ---
 
 func (b *Backend) session(threadID string) (*session, bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	s, ok := b.sessions[threadID]
-	return s, ok
+	return b.sessions.Get(threadID)
 }
 
 func (b *Backend) orCreate(threadID string) *session {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if s, ok := b.sessions[threadID]; ok {
-		return s
-	}
-	s := newSession(threadID, b.deps, b.launcher, b.selectedModel)
-	b.sessions[threadID] = s
-	return s
+	return b.sessions.OrCreate(threadID, func() *session {
+		return newSession(threadID, b.deps, b.launcher, b.selectedModel)
+	})
 }
 
 func (b *Backend) RunState(threadID string) protocol.ThreadRunState {
 	if s, ok := b.session(threadID); ok {
-		return s.runState()
+		return s.RunState()
 	}
 	return protocol.StateIdle
 }
@@ -323,12 +297,8 @@ func (b *Backend) StopTask(ctx context.Context, threadID, taskID string) error {
 }
 
 func (b *Backend) Discard(_ context.Context, rec chat.ThreadRecord) error {
-	b.mu.Lock()
-	s, ok := b.sessions[rec.ThreadID]
-	delete(b.sessions, rec.ThreadID)
-	b.mu.Unlock()
-	if ok {
-		s.close()
+	if s, ok := b.sessions.Delete(rec.ThreadID); ok {
+		s.StopProcess((*process).Stop)
 	}
 	sessionID := rec.NativeID
 	if sessionID == "" {
@@ -342,39 +312,7 @@ func (b *Backend) Discard(_ context.Context, rec chat.ThreadRecord) error {
 
 func (b *Backend) Close() {
 	close(b.stop)
-	b.mu.Lock()
-	sessions := make([]*session, 0, len(b.sessions))
-	for _, s := range b.sessions {
-		sessions = append(sessions, s)
-	}
-	b.sessions = map[string]*session{}
-	b.mu.Unlock()
-	for _, s := range sessions {
-		s.close()
-	}
-}
-
-// reapIdle stops subprocesses nobody is using. The thread stays in the
-// directory and its next prompt resumes it, so this is invisible to the owner.
-func (b *Backend) reapIdle() {
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-b.stop:
-			return
-		case <-ticker.C:
-			b.mu.Lock()
-			candidates := make([]*session, 0, len(b.sessions))
-			for _, s := range b.sessions {
-				candidates = append(candidates, s)
-			}
-			b.mu.Unlock()
-			for _, s := range candidates {
-				if idle, ok := s.idleSince(); ok && idle > b.opts.IdleTimeout {
-					s.stopProcess()
-				}
-			}
-		}
+	for _, s := range b.sessions.TakeAll() {
+		s.StopProcess((*process).Stop)
 	}
 }

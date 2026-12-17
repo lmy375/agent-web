@@ -3,11 +3,10 @@ package codex
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"os/exec"
 	"sync"
 	"time"
 
+	"github.com/lmy375/agent-web/backend/internal/agents/harness"
 	"github.com/lmy375/agent-web/backend/internal/chat"
 	"github.com/lmy375/agent-web/backend/internal/protocol"
 )
@@ -77,18 +76,16 @@ type approval struct {
 // per conversation, so there is nothing per-thread to reap.
 type Backend struct {
 	chat.NoBackgroundTasks
+	chat.NoOptions
 	opts Options
 	deps chat.Deps
 
 	mu       sync.Mutex
-	server   *client
-	starting sync.Mutex
+	server   harness.Lazy[client]
 	threads  map[string]*thread
 	byNative map[string]string // codex threadId -> our thread id
 
-	runtimeMu sync.Mutex
-	runtime   protocol.AgentRuntimeInfo
-	runtimeAt time.Time
+	runtime harness.RuntimeCache
 }
 
 func New(opts Options, deps chat.Deps) *Backend {
@@ -109,63 +106,42 @@ func (b *Backend) Capabilities() protocol.AgentCapabilities { return capabilitie
 
 // --- the shared server ---
 
-// ensureServer starts and initializes the app-server if it is not running. The
-// starting mutex means a burst of prompts produces one process, not several.
+// ensureServer starts and initializes the app-server if it is not running.
+// Lazy.Get means a burst of prompts produces one process, not several.
 func (b *Backend) ensureServer(ctx context.Context) (*client, error) {
-	b.mu.Lock()
-	existing := b.server
-	b.mu.Unlock()
-	if existing != nil {
-		return existing, nil
-	}
+	return b.server.Get(ctx, func(ctx context.Context) (*client, error) {
+		cwd := harness.DefaultCwd(b.opts.DefaultCwd)
+		server, err := dial(b.opts.Bin, cwd, rpcHandlers{
+			onNotification: b.onNotification,
+			onRequest:      b.onRequest,
+			onExit:         b.onServerExit,
+		})
+		if err != nil {
+			return nil, protocol.Errorf(protocol.CodeAgentUnavailable, "%v", err)
+		}
 
-	b.starting.Lock()
-	defer b.starting.Unlock()
-	b.mu.Lock()
-	existing = b.server
-	b.mu.Unlock()
-	if existing != nil {
-		return existing, nil
-	}
-
-	cwd := b.opts.DefaultCwd
-	if stat, err := os.Stat(cwd); err != nil || !stat.IsDir() {
-		cwd = os.TempDir()
-	}
-	server, err := dial(b.opts.Bin, cwd, rpcHandlers{
-		onNotification: b.onNotification,
-		onRequest:      b.onRequest,
-		onExit:         b.onServerExit,
+		var info struct {
+			CodexHome string `json:"codexHome"`
+		}
+		params := map[string]any{"clientInfo": map[string]any{"name": "agent-web", "version": "0.1.0"}}
+		if err := server.call(ctx, "initialize", params, &info); err != nil {
+			server.Stop()
+			return nil, protocol.Errorf(protocol.CodeAgentUnavailable, "codex did not initialize: %v", err)
+		}
+		// The server does nothing until the handshake is acknowledged.
+		if err := server.notify("initialized", map[string]any{}); err != nil {
+			server.Stop()
+			return nil, protocol.Errorf(protocol.CodeAgentUnavailable, "%v", err)
+		}
+		return server, nil
 	})
-	if err != nil {
-		return nil, protocol.Errorf(protocol.CodeAgentUnavailable, "%v", err)
-	}
-
-	var info struct {
-		CodexHome string `json:"codexHome"`
-	}
-	params := map[string]any{"clientInfo": map[string]any{"name": "agent-web", "version": "0.1.0"}}
-	if err := server.call(ctx, "initialize", params, &info); err != nil {
-		server.Stop()
-		return nil, protocol.Errorf(protocol.CodeAgentUnavailable, "codex did not initialize: %v", err)
-	}
-	// The server does nothing until the handshake is acknowledged.
-	if err := server.notify("initialized", map[string]any{}); err != nil {
-		server.Stop()
-		return nil, protocol.Errorf(protocol.CodeAgentUnavailable, "%v", err)
-	}
-
-	b.mu.Lock()
-	b.server = server
-	b.mu.Unlock()
-	return server, nil
 }
 
 // onServerExit forgets every live thread: the app-server dying takes all of
 // them with it, and each is resumed by its next prompt.
 func (b *Backend) onServerExit(err error) {
+	b.server.Clear()
 	b.mu.Lock()
-	b.server = nil
 	threads := b.threads
 	b.threads = map[string]*thread{}
 	b.mu.Unlock()
@@ -188,14 +164,7 @@ func (b *Backend) onServerExit(err error) {
 // --- runtime probe ---
 
 func (b *Backend) RuntimeInfo(ctx context.Context) protocol.AgentRuntimeInfo {
-	b.runtimeMu.Lock()
-	defer b.runtimeMu.Unlock()
-	if b.runtime.UnavailableReason == nil && !b.runtimeAt.IsZero() && time.Since(b.runtimeAt) < 2*time.Minute {
-		return b.runtime
-	}
-	b.runtime = b.probe(ctx)
-	b.runtimeAt = time.Now()
-	return b.runtime
+	return b.runtime.Get(ctx, b.probe)
 }
 
 func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
@@ -212,7 +181,7 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 		// offers none for this kind.
 		Commands: []protocol.SlashCommandInfo{},
 	}
-	if _, err := exec.LookPath(b.opts.Bin); err != nil {
+	if !harness.OnPath(b.opts.Bin) {
 		info.UnavailableReason = protocol.Ptr("the `codex` CLI is not on PATH; install Codex or set AGENT_WEB_CODEX_PATH")
 		return info
 	}
@@ -470,11 +439,6 @@ func (b *Backend) Steer(ctx context.Context, threadID, text string) error {
 	return nil
 }
 
-// SetOptions has nothing to push: Codex takes model, effort and the sandbox
-// pair as turn/start arguments, so the stored record is already the whole
-// change and the next turn carries it.
-func (b *Backend) SetOptions(context.Context, chat.ThreadRecord) error { return nil }
-
 func (b *Backend) Respond(_ context.Context, threadID, requestID string, decision protocol.InteractionDecision) error {
 	t, ok := b.thread(threadID)
 	if !ok {
@@ -489,9 +453,7 @@ func (b *Backend) Respond(_ context.Context, threadID, requestID string, decisio
 		return protocol.Errorf(protocol.CodeInteractionNotPending, "no pending interaction %s", requestID)
 	}
 
-	b.mu.Lock()
-	server := b.server
-	b.mu.Unlock()
+	server := b.server.Current()
 	if server == nil {
 		return protocol.Errorf(protocol.CodeAgentUnavailable, "the codex app-server is gone")
 	}
@@ -577,8 +539,8 @@ func (b *Backend) Discard(ctx context.Context, rec chat.ThreadRecord) error {
 	b.mu.Lock()
 	delete(b.threads, rec.ThreadID)
 	delete(b.byNative, rec.NativeID)
-	server := b.server
 	b.mu.Unlock()
+	server := b.server.Current()
 	if server != nil && rec.NativeID != "" {
 		_ = server.call(ctx, "thread/delete", map[string]any{"threadId": rec.NativeID}, nil)
 	}
@@ -586,11 +548,7 @@ func (b *Backend) Discard(ctx context.Context, rec chat.ThreadRecord) error {
 }
 
 func (b *Backend) Close() {
-	b.mu.Lock()
-	server := b.server
-	b.server = nil
-	b.mu.Unlock()
-	if server != nil {
+	if server := b.server.Take(); server != nil {
 		server.Stop()
 	}
 }
@@ -599,13 +557,14 @@ func (b *Backend) Close() {
 // the thread has no conversation open -- which is not an error for a command
 // that simply has nothing to act on.
 func (b *Backend) live(threadID string) (*client, string, error) {
-	rec, ok := b.deps.Registry.Get(threadID)
-	if !ok {
-		return nil, "", protocol.Errorf(protocol.CodeThreadNotFound, "unknown thread %s", threadID)
+	rec, err := b.deps.Registry.Get(threadID)
+	if err != nil {
+		return nil, "", err
 	}
 	b.mu.Lock()
-	server, running := b.server, b.threads[threadID]
+	running := b.threads[threadID]
 	b.mu.Unlock()
+	server := b.server.Current()
 	if server == nil || running == nil || rec.NativeID == "" {
 		return nil, "", nil
 	}

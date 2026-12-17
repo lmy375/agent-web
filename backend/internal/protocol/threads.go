@@ -79,15 +79,6 @@ func (k ThreadKeyset) Encode() string {
 	return base64.RawURLEncoding.EncodeToString([]byte(raw))
 }
 
-// Before reports whether (updatedAt, threadID) sorts strictly after the cursor
-// in the descending order the directory uses, i.e. belongs on a later page.
-func (k ThreadKeyset) Before(updatedAt time.Time, threadID string) bool {
-	if !updatedAt.Equal(k.UpdatedAt) {
-		return updatedAt.Before(k.UpdatedAt)
-	}
-	return threadID < k.ThreadID
-}
-
 func ParseKeyset(cursor string) (ThreadKeyset, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(cursor, "="))
 	if err != nil {

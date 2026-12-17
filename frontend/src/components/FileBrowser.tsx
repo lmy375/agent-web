@@ -1,4 +1,4 @@
-import type { DisplayError } from '@/i18n/core'
+import { asDisplayError, type DisplayError } from '@/i18n/core'
 import { useI18n } from '@/i18n'
 import {
   ArrowLeft, ArrowUp, ChevronRight, Download, File as FileIcon, Folder, FolderOpen, FolderPlus, Globe, Home,
@@ -6,7 +6,8 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, ReactNode } from 'react'
-import { api, type FileEntry } from '@/lib/api'
+import { api } from '@/lib/api'
+import type { FileEntry } from '@/lib/protocol'
 import { baseName, cn } from '@/lib/utils'
 import { usePanel } from '@/store/panel'
 import { useWorkspace } from '@/store/workspace'
@@ -28,10 +29,6 @@ function joinPath(dir: string, name: string): string {
 function parentPath(path: string): string {
   const index = path.lastIndexOf('/')
   return index <= 0 ? '/' : path.slice(0, index)
-}
-
-function asError(error: unknown): DisplayError {
-  return error instanceof Error ? error : String(error)
 }
 
 /** A lazily loaded file tree rooted at the active thread's directory. */
@@ -61,7 +58,7 @@ export function FileBrowser({ root }: { root: string }) {
       setTrees((prev) => ({ ...prev, [listing.path]: listing.entries }))
       return listing.path
     } catch (problem) {
-      setError(asError(problem))
+      setError(asDisplayError(problem, 'error.file_invalid'))
       return null
     } finally {
       setLoadingDirs((prev) => {
@@ -132,7 +129,7 @@ export function FileBrowser({ root }: { root: string }) {
       const file = await api.files.read(entry.path)
       setEditing({ path: file.path, content: file.content, saved: file.content, saving: false })
     } catch (problem) {
-      setError(asError(problem))
+      setError(asDisplayError(problem, 'error.file_invalid'))
     } finally {
       setOpening(null)
     }
@@ -151,7 +148,7 @@ export function FileBrowser({ root }: { root: string }) {
           : current,
       )
     } catch (problem) {
-      setError(asError(problem))
+      setError(asDisplayError(problem, 'error.file_invalid'))
       setEditing((current) => (current ? { ...current, saving: false } : current))
     }
   }
@@ -177,7 +174,7 @@ export function FileBrowser({ root }: { root: string }) {
     try {
       for (const file of files) await api.files.upload(dir, file)
     } catch (problem) {
-      setError(asError(problem))
+      setError(asDisplayError(problem, 'error.file_invalid'))
     } finally {
       setUploadingTo(null)
       if (dir !== cwd) expand(dir)
@@ -202,7 +199,7 @@ export function FileBrowser({ root }: { root: string }) {
       if (editing && (editing.path === entry.path || editing.path.startsWith(entry.path + '/'))) setEditing(null)
       await load(parentPath(entry.path))
     } catch (problem) {
-      setError(asError(problem))
+      setError(asDisplayError(problem, 'error.file_invalid'))
     }
   }
 
@@ -448,7 +445,7 @@ function NewFolderDialog({ dir, onClose, onCreated }: { dir: string; onClose: ()
       await api.files.mkdir(joinPath(dir, trimmed))
       onCreated(dir)
     } catch (error) {
-      setProblem(asError(error))
+      setProblem(asDisplayError(error, 'error.file_invalid'))
     } finally {
       setBusy(false)
     }

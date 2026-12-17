@@ -1,10 +1,10 @@
-import { LocalizedError, type DisplayError } from '@/i18n/core'
+import { asDisplayError, type DisplayError } from '@/i18n/core'
 /** Everything that is true across threads: who is signed in, which agents this
  *  machine has, and the thread directory with its live updates. */
 import { create } from 'zustand'
-import { api, subscribe, type AuthStatus, type ServerConfig } from '@/lib/api'
+import { api, subscribe } from '@/lib/api'
 import { useLanguage } from '@/i18n'
-import type { AgentDescriptor, AgentKind, ServerEvent, ThreadOptions, ThreadSummary, WorkspaceSettings } from '@/lib/protocol'
+import type { AgentDescriptor, AgentKind, AuthStatus, ServerConfig, ServerEvent, ThreadOptions, ThreadSummary, WorkspaceSettings } from '@/lib/protocol'
 
 interface WorkspaceState {
   auth: AuthStatus | null
@@ -72,7 +72,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     try {
       set({ auth: await api.authStatus(), unreachable: null })
     } catch (error) {
-      set({ unreachable: error instanceof Error ? error : new LocalizedError('error.unreachable') })
+      set({ unreachable: asDisplayError(error, 'error.unreachable') })
     }
   },
 
@@ -81,7 +81,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       set({ auth: await api.login(password) })
       return null
     } catch (error) {
-      return error instanceof Error ? error : new LocalizedError('error.signIn')
+      return asDisplayError(error, 'error.signIn')
     }
   },
 
@@ -95,7 +95,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       set({ config, agents, settings, threads: sorted(list.threads), nextCursor: list.next_cursor, error: null })
       applyLocale(settings)
     } catch (error) {
-      set({ error: error instanceof Error ? error : new LocalizedError('error.unreachable') })
+      set({ error: asDisplayError(error, 'error.unreachable') })
     }
   },
 
@@ -103,7 +103,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     try {
       set({ agents: await api.agents() })
     } catch (error) {
-      set({ error: error instanceof Error ? error : new LocalizedError('error.unreachable') })
+      set({ error: asDisplayError(error, 'error.unreachable') })
     }
   },
 

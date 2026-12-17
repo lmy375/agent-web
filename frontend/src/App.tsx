@@ -34,7 +34,6 @@ export default function App() {
  *  and this is the one screen that cannot rely on anything having loaded. */
 function Unreachable({ message, onRetry }: { message: DisplayError; onRetry: () => Promise<void> }) {
   const { t, formatError } = useI18n()
-  const [retrying, setRetrying] = useState(false)
   return (
     <div className="relative flex h-full items-center justify-center px-6">
       <LanguageSwitcher className="absolute right-4 top-4" />
@@ -44,15 +43,7 @@ function Unreachable({ message, onRetry }: { message: DisplayError; onRetry: () 
           {t('serverDown', { command: 'go run ./cmd/agentweb', directory: 'backend/' })}
         </p>
         <p className="mt-1 font-mono text-[0.6875rem] text-ink-faint">{formatError(message)}</p>
-        <Button
-          className="mt-3"
-          disabled={retrying}
-          onClick={async () => {
-            setRetrying(true)
-            await onRetry()
-            setRetrying(false)
-          }}
-        >{t('retry')}</Button>
+        <RetryButton className="mt-3" action={onRetry} />
       </div>
     </div>
   )
@@ -102,25 +93,37 @@ function Panes() {
   )
 }
 
+/** A retry button that stays disabled while its action runs. */
+function RetryButton({ action, className }: { action: () => Promise<void>; className?: string }) {
+  const { t } = useI18n()
+  const [retrying, setRetrying] = useState(false)
+  return (
+    <Button
+      className={className}
+      disabled={retrying}
+      onClick={async () => {
+        setRetrying(true)
+        try {
+          await action()
+        } finally {
+          setRetrying(false)
+        }
+      }}
+    >{t('retry')}</Button>
+  )
+}
+
 function Start() {
   const { t, formatError } = useI18n()
   const [creating, setCreating] = useState(false)
   const { agents, error, load } = useWorkspace()
-  const [retrying, setRetrying] = useState(false)
   const ready = agents.filter((a) => !a.runtime.unavailable_reason)
 
   if (error) {
     return (
       <main className="hidden flex-1 flex-col items-center justify-center gap-3 px-6 text-center md:flex">
         <p className="max-w-sm text-[0.875rem] text-ink-soft">{formatError(error)}</p>
-        <Button
-          disabled={retrying}
-          onClick={async () => {
-            setRetrying(true)
-            await load()
-            setRetrying(false)
-          }}
-        >{t('retry')}</Button>
+        <RetryButton action={load} />
       </main>
     )
   }

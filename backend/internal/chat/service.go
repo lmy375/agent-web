@@ -92,16 +92,12 @@ func (s *Service) Close() {
 }
 
 // runState asks the owning backend; a thread whose kind is gone is idle.
-func (s *Service) runState(threadID string) protocol.ThreadRunState {
-	rec, ok := s.registry.Get(threadID)
-	if !ok {
-		return protocol.StateIdle
-	}
+func (s *Service) runState(rec ThreadRecord) protocol.ThreadRunState {
 	backend, ok := s.backends[rec.AgentKind]
 	if !ok {
 		return protocol.StateIdle
 	}
-	return backend.RunState(threadID)
+	return backend.RunState(rec.ThreadID)
 }
 
 func (s *Service) backendFor(threadID string) (Backend, ThreadRecord, error) {
@@ -180,7 +176,10 @@ func (s *Service) ListThreads(cursor string, limit int) (protocol.ThreadList, er
 		}
 		keyset = &parsed
 	}
-	threads, hasMore := s.registry.Page(keyset, limit)
+	threads, hasMore, err := s.registry.Page(keyset, limit)
+	if err != nil {
+		return protocol.ThreadList{}, err
+	}
 	list := protocol.ThreadList{Threads: threads}
 	if hasMore && len(threads) > 0 {
 		next := threads[len(threads)-1].Keyset().Encode()
@@ -214,6 +213,7 @@ func (s *Service) CreateThread(ctx context.Context, req protocol.CreateThreadReq
 		}
 		cwd = validated
 	}
+	now := time.Now().UTC()
 	rec := ThreadRecord{
 		ThreadID:  string(req.AgentKind) + ":" + newID(),
 		AgentKind: req.AgentKind,
@@ -223,8 +223,8 @@ func (s *Service) CreateThread(ctx context.Context, req protocol.CreateThreadReq
 		// what makes an edit reach the threads started after it and leave the
 		// conversations already under way alone.
 		SystemPrompt: backend.Capabilities().EffectiveSystemPrompt(settings.SystemPrompt),
-		CreatedAt:    time.Now().UTC(),
-		UpdatedAt:    time.Now().UTC(),
+		CreatedAt:    now,
+		UpdatedAt:    now,
 	}
 	if err := s.registry.Put(rec); err != nil {
 		return protocol.ThreadSummary{}, err
@@ -255,15 +255,11 @@ func (s *Service) GetThread(threadID string) (protocol.ThreadDetail, error) {
 }
 
 func (s *Service) UpdateThread(threadID string, req protocol.UpdateThreadRequest) (protocol.ThreadSummary, error) {
-	if _, _, err := s.backendFor(threadID); err != nil {
-		return protocol.ThreadSummary{}, err
-	}
 	if req.Title == "" || len(req.Title) > 200 {
 		return protocol.ThreadSummary{}, protocol.Errorf(protocol.CodeBadRequest, "title must be 1-200 characters")
 	}
 	title := req.Title
-	s.registry.Update(threadID, func(rec *ThreadRecord) { rec.Title = &title })
-	rec, err := s.registry.Require(threadID)
+	rec, err := s.registry.Update(threadID, func(rec *ThreadRecord) { rec.Title = &title })
 	if err != nil {
 		return protocol.ThreadSummary{}, err
 	}
@@ -352,8 +348,7 @@ func (s *Service) Handle(ctx context.Context, threadID string, cmd protocol.Clie
 		if err := backend.RuntimeInfo(ctx).CheckOptions(cmd.Options); err != nil {
 			return err
 		}
-		s.registry.Update(threadID, func(r *ThreadRecord) { r.Options = r.Options.Merge(cmd.Options) })
-		updated, err := s.registry.Require(threadID)
+		updated, err := s.registry.Update(threadID, func(r *ThreadRecord) { r.Options = r.Options.Merge(cmd.Options) })
 		if err != nil {
 			return err
 		}

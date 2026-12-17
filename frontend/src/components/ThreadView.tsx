@@ -14,6 +14,7 @@ import { RunStatus } from './RunStatus'
 import { AgentMark } from './AgentMark'
 import { PanelToggle } from './PanelToggle'
 import { Button } from './ui/button'
+import { isWorking } from '@/lib/protocol'
 import { baseName, cn, homeRelative } from '@/lib/utils'
 
 export function ThreadView({ sidebarOpen }: { sidebarOpen: boolean }) {
@@ -53,7 +54,7 @@ export function ThreadView({ sidebarOpen }: { sidebarOpen: boolean }) {
   // `background` state is deliberately not busy: the harness carrying a task
   // between turns is what the task panel says, and the composer stays open
   // because the CLI takes a prompt while background work runs.
-  const busy = summary?.run_state === 'running' || summary?.run_state === 'starting' || thread.prompting
+  const busy = (summary ? isWorking(summary.run_state) : false) || thread.prompting
 
   if (thread.error && !summary) {
     return <Missing message={thread.error} onBack={() => navigate('/')} />

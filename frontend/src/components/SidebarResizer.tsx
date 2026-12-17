@@ -2,14 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
 import { useI18n } from '@/i18n'
 import { SIDEBAR_WIDTH } from '@/lib/sidebarWidth'
+import type { ResizeMetrics } from '@/lib/width'
 import { cn } from '@/lib/utils'
-
-export interface ResizeMetrics {
-  min: number
-  max: number
-  default: number
-  step: number
-}
 
 /** `edge` names the side the handle sits on. A right sidebar's handle is on its
  *  left edge, where dragging left grows the panel. */

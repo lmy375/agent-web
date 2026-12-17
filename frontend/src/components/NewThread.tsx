@@ -1,4 +1,4 @@
-import { LocalizedError, type DisplayError } from '@/i18n/core'
+import { asDisplayError, type DisplayError } from '@/i18n/core'
 import { useI18n } from '@/i18n'
 import { useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -8,7 +8,8 @@ import { AgentMark } from './AgentMark'
 import { DirectoryPicker } from './DirectoryPicker'
 import { Button } from './ui/button'
 import { Picker } from './ui/field'
-import { cn, displayGroup } from '@/lib/utils'
+import { displayGroups, modelChoices, settingValue } from '@/lib/descriptors'
+import { cn } from '@/lib/utils'
 
 /** Choosing an agent, its options and a directory is the whole of starting a
  *  thread; every option here is read from the chosen agent's descriptor, and
@@ -38,13 +39,8 @@ export function NewThread({ onClose, initialCwd }: { onClose: () => void; initia
   const descriptor = agents.find((a) => a.kind === kind)
   const defaults = descriptor?.runtime.defaults
   const model = overrides.model ?? defaults?.model ?? ''
-  const groups = descriptor?.runtime.groups ?? []
-  const setting = (id: string) => overrides.settings?.[id] ?? defaults?.settings?.[id] ?? ''
-
-  const modelOptions = (descriptor?.runtime.models ?? []).map((m) => ({
-    value: m.id,
-    label: m.label === 'Default (recommended)' ? t('modelDefault') : m.label,
-  }))
+  const groups = displayGroups(descriptor?.runtime.groups ?? [])
+  const modelOptions = modelChoices(descriptor?.runtime.models ?? [], t)
   // An agent that names no default model lets the harness decide, and that has
   // to stay reachable once something else has been chosen.
   if (modelOptions.length && !defaults?.model) modelOptions.unshift({ value: '', label: t('modelDefault') })
@@ -54,7 +50,7 @@ export function NewThread({ onClose, initialCwd }: { onClose: () => void; initia
     setBusy(true)
     try {
       const settings = Object.fromEntries(
-        groups.map((group) => [group.id, setting(group.id)]).filter(([, value]) => value),
+        groups.map((group) => [group.id, settingValue(overrides, defaults, group.id)]).filter(([, value]) => value),
       )
       const thread = await create(kind, cwd, {
         ...(model ? { model } : {}),
@@ -63,7 +59,7 @@ export function NewThread({ onClose, initialCwd }: { onClose: () => void; initia
       onClose()
       navigate(`/t/${encodeURIComponent(thread.thread_id)}`)
     } catch (error) {
-      setProblem(error instanceof Error ? error : new LocalizedError('error.createThread'))
+      setProblem(asDisplayError(error, 'error.createThread'))
     } finally {
       setBusy(false)
     }
@@ -113,12 +109,12 @@ export function NewThread({ onClose, initialCwd }: { onClose: () => void; initia
                 <Picker variant="field" title={t('model')} value={model} options={modelOptions} onChange={(next) => setOverrides((o) => ({ ...o, model: next }))} />
               </Option>
             )}
-            {groups.map(displayGroup).map((group) => (
+            {groups.map((group) => (
               <Option key={group.id} label={group.label}>
                 <Picker
                   variant="field"
                   title={group.label}
-                  value={setting(group.id)}
+                  value={settingValue(overrides, defaults, group.id)}
                   options={group.options}
                   onChange={(next) => setOverrides((o) => ({ ...o, settings: { ...o.settings, [group.id]: next } }))}
                 />

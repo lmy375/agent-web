@@ -61,7 +61,10 @@ func TestDirectoryOrdersOnTheInstant(t *testing.T) {
 		t.Fatalf("put: %v", err)
 	}
 
-	page, hasMore := registry.Page(nil, 1)
+	page, hasMore, err := registry.Page(nil, 1)
+	if err != nil {
+		t.Fatalf("page: %v", err)
+	}
 	if len(page) != 1 || page[0].ThreadID != "claude_code:later" {
 		t.Fatalf("newest row should be the later instant, got %+v", page)
 	}
@@ -70,7 +73,10 @@ func TestDirectoryOrdersOnTheInstant(t *testing.T) {
 	}
 
 	cursor := protocol.ThreadKeyset{UpdatedAt: page[0].UpdatedAt, ThreadID: page[0].ThreadID}
-	rest, hasMore := registry.Page(&cursor, 1)
+	rest, hasMore, err := registry.Page(&cursor, 1)
+	if err != nil {
+		t.Fatalf("page: %v", err)
+	}
 	if len(rest) != 1 || rest[0].ThreadID != "claude_code:whole" {
 		t.Fatalf("cursor should hand back the earlier instant, got %+v", rest)
 	}
@@ -93,7 +99,10 @@ func TestKeysetBreaksTiesOnThreadID(t *testing.T) {
 	seen := []string{}
 	var cursor *protocol.ThreadKeyset
 	for {
-		page, hasMore := registry.Page(cursor, 2)
+		page, hasMore, err := registry.Page(cursor, 2)
+		if err != nil {
+			t.Fatalf("page: %v", err)
+		}
 		for _, row := range page {
 			seen = append(seen, row.ThreadID)
 		}
@@ -122,8 +131,8 @@ func TestKeysetBreaksTiesOnThreadID(t *testing.T) {
 func TestSummariesAreComposedWithNothingOpen(t *testing.T) {
 	registry := newRegistry(t)
 	registry.Wire(
-		func(threadID string) protocol.ThreadRunState {
-			if _, ok := registry.Get(threadID); !ok {
+		func(rec chat.ThreadRecord) protocol.ThreadRunState {
+			if _, err := registry.Get(rec.ThreadID); err != nil {
 				return protocol.StateIdle
 			}
 			return protocol.StateRunning
@@ -143,7 +152,7 @@ func TestSummariesAreComposedWithNothingOpen(t *testing.T) {
 	})
 	deadline(t, "Republish", func() { registry.Republish(rec.ThreadID) })
 	deadline(t, "Page", func() {
-		if page, _ := registry.Page(nil, 10); len(page) != 1 || page[0].RunState != protocol.StateRunning {
+		if page, _, err := registry.Page(nil, 10); err != nil || len(page) != 1 || page[0].RunState != protocol.StateRunning {
 			t.Errorf("expected one running row, got %+v", page)
 		}
 	})
@@ -177,9 +186,9 @@ func TestRecordsSurviveAReopen(t *testing.T) {
 		t.Fatalf("reopen registry: %v", err)
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
-	got, ok := reopened.Get(rec.ThreadID)
-	if !ok {
-		t.Fatal("the record did not survive a reopen")
+	got, err := reopened.Get(rec.ThreadID)
+	if err != nil {
+		t.Fatalf("the record did not survive a reopen: %v", err)
 	}
 	if got.Title != nil {
 		t.Fatalf("an unnamed thread came back with a title: %q", *got.Title)
@@ -240,9 +249,9 @@ func TestOpeningMigratesAnOlderTable(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = registry.Close() })
 
-	rec, ok := registry.Get("claude_code:one")
-	if !ok {
-		t.Fatal("the row that predates the migration is gone")
+	rec, err := registry.Get("claude_code:one")
+	if err != nil {
+		t.Fatalf("the row that predates the migration is gone: %v", err)
 	}
 	if rec.Title != nil {
 		t.Fatalf("the added column should read as unset, got %q", *rec.Title)
@@ -255,7 +264,7 @@ func TestOpeningMigratesAnOlderTable(t *testing.T) {
 	// would not be.
 	title := "named"
 	registry.Update(rec.ThreadID, func(r *chat.ThreadRecord) { r.Title = &title })
-	if got, _ := registry.Get(rec.ThreadID); got.Title == nil || *got.Title != title {
+	if got, err := registry.Get(rec.ThreadID); err != nil || got.Title == nil || *got.Title != title {
 		t.Fatalf("title did not stick: %+v", got)
 	}
 }

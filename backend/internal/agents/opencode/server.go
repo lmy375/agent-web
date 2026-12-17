@@ -18,6 +18,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/lmy375/agent-web/backend/internal/agents/harness"
 )
 
 // listeningLine is how the server announces the port it picked when asked for
@@ -183,7 +185,7 @@ func (s *serverProcess) readEvents(onEvent func(raw json.RawMessage)) {
 // reachable reports whether the bin exists and a port could be bound at all,
 // which is everything the probe can check without starting a model call.
 func reachable(bin string) error {
-	if _, err := exec.LookPath(bin); err != nil {
+	if !harness.OnPath(bin) {
 		return fmt.Errorf("the `opencode` CLI is not on PATH; install OpenCode or set AGENT_WEB_OPENCODE_PATH")
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

@@ -1,4 +1,4 @@
-import { LocalizedError, type DisplayError } from '@/i18n/core'
+import { asDisplayError, type DisplayError } from '@/i18n/core'
 /** One open thread: its transcript, what it is blocked on, and what it costs. */
 import { create } from 'zustand'
 import { api, subscribe } from '@/lib/api'
@@ -135,7 +135,7 @@ export const useThread = create<ThreadState>((set, get) => ({
         })
       } catch (error) {
         if (get().id !== id) return
-        set({ loading: false, error: error instanceof Error ? error : new LocalizedError('error.openThread') })
+        set({ loading: false, error: asDisplayError(error, 'error.openThread') })
       }
     }
 
@@ -153,7 +153,7 @@ export const useThread = create<ThreadState>((set, get) => ({
       await api.send(id, command)
       return true
     } catch (error) {
-      set({ error: error instanceof Error ? error : new LocalizedError('error.command') })
+      set({ error: asDisplayError(error, 'error.command') })
       return false
     }
   },

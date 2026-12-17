@@ -1,7 +1,4 @@
-import type {
-  AgentDescriptor, ClientCommand, CreateThread, ServerEvent,
-  ThreadDetail, ThreadList, ThreadSummary, TranscriptPage, WorkspaceSettings,
-} from './protocol'
+import { SERVER_EVENT_TYPES, type AgentDescriptor, type AuthStatus, type BrowserProbe, type ClientCommand, type CreateThread, type DirListing, type FileEntry, type FileListing, type ServerConfig, type ServerEvent, type TextFile, type ThreadDetail, type ThreadList, type ThreadSummary, type TranscriptPage, type WorkspaceSettings } from './protocol'
 
 export class ApiError extends Error {
   code: string
@@ -30,14 +27,6 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 const post = <T>(path: string, body: unknown) => call<T>(path, { method: 'POST', body: JSON.stringify(body) })
-
-export interface ServerConfig { root_dir: string; home_dir: string }
-export interface AuthStatus { password_required: boolean; signed_in: boolean }
-export interface DirListing { path: string; parent: string; dirs: { name: string; path: string }[] }
-export interface FileEntry { name: string; path: string; is_dir: boolean; size: number; modified_at: string }
-export interface FileListing { path: string; entries: FileEntry[] }
-export interface TextFile { path: string; content: string; size: number; modified_at: string }
-export interface BrowserProbe { url: string; embeddable: boolean; reason?: string }
 
 async function uploadFile(dir: string, file: File): Promise<FileEntry> {
   const form = new FormData()
@@ -105,13 +94,7 @@ export function subscribe(
   const source = new EventSource(path)
   // Every event type is its own SSE event name, so one generic listener has to
   // be attached per name rather than to `message`.
-  const names: ServerEvent['type'][] = [
-    'thread_updated', 'thread_deleted', 'context_usage', 'turn_started', 'turn_usage', 'turn_finished',
-    'user_message', 'assistant_message', 'text_delta', 'thinking_delta',
-    'tool_use_start', 'tool_input_delta', 'tool_use_end', 'tool_output_delta', 'tool_result',
-    'interaction_request', 'interaction_resolved', 'context_boundary',
-    'background_tasks', 'background_task_finished', 'notice', 'error',
-  ]
+  const names: ServerEvent['type'][] = Object.values(SERVER_EVENT_TYPES)
   const listener = (event: MessageEvent<string>) => handlers.onEvent(JSON.parse(event.data) as ServerEvent)
   for (const name of names) source.addEventListener(name, listener as EventListener)
   if (handlers.onOpen) source.addEventListener('open', handlers.onOpen)

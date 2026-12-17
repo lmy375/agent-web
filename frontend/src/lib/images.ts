@@ -26,7 +26,7 @@ export const imageSrc = (block: ImageBlock) => `data:${block.media_type};base64,
 /** The block an attachment becomes on its way into a prompt. */
 export const toBlock = (a: Attachment): ImageBlock => ({ type: 'image', media_type: a.media_type, data_base64: a.data })
 
-export const attachmentSrc = (a: Attachment) => `data:${a.media_type};base64,${a.data}`
+export const attachmentSrc = (a: Attachment) => imageSrc(toBlock(a))
 
 /** The image files in a paste or a drop, in the order they were given. */
 export function imageFiles(source: DataTransfer | FileList | null): File[] {

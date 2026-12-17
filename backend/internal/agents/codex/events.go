@@ -281,9 +281,7 @@ func (b *Backend) onRequest(id json.RawMessage, method string, params json.RawMe
 // declineUnknown answers a request nothing can be done with, rather than
 // leaving the harness blocked on a reply that will never come.
 func (b *Backend) declineUnknown(id json.RawMessage, method string) {
-	b.mu.Lock()
-	server := b.server
-	b.mu.Unlock()
+	server := b.server.Current()
 	if server == nil {
 		return
 	}
@@ -414,9 +412,7 @@ func (b *Backend) resolveAllPending(threadID string, t *thread) {
 	if len(open) == 0 {
 		return
 	}
-	b.mu.Lock()
-	server := b.server
-	b.mu.Unlock()
+	server := b.server.Current()
 	for _, a := range open {
 		if server != nil {
 			_ = server.respond(a.rpcID, approvalResult(a.method, protocol.InteractionDecision{Type: protocol.DecisionDeny}))

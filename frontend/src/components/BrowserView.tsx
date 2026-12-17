@@ -1,6 +1,6 @@
 import { ArrowRight, ExternalLink, Globe, LoaderCircle, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { DisplayError, TranslationKey } from '@/i18n/core'
+import { asDisplayError, type DisplayError, type TranslationKey } from '@/i18n/core'
 import { useI18n } from '@/i18n'
 import { api } from '@/lib/api'
 import { resolveBrowserTarget } from '@/lib/browserTarget'
@@ -98,7 +98,7 @@ export function BrowserView({ root }: { root: string }) {
       }
     } catch (problem) {
       if (id !== requestID.current) return
-      setProbeError(problem instanceof Error ? problem : String(problem))
+      setProbeError(asDisplayError(problem, 'browserUnreachable'))
       setView({ status: 'error', reason: 'probe_failed', url: target.url })
     }
   }, [root, setBrowserUrl])
@@ -123,9 +123,7 @@ export function BrowserView({ root }: { root: string }) {
     else if (view.status === 'error') void navigate(address, true)
   }
 
-  const currentUrl = view.status === 'ready' || view.status === 'error'
-    ? view.url
-    : view.status === 'checking' ? view.url : ''
+  const currentUrl = 'url' in view ? view.url : ''
   const canOpenNewTab = view.status === 'ready' || (view.status === 'error' && view.reason !== 'invalid')
 
   return (
@@ -214,18 +212,18 @@ export function BrowserView({ root }: { root: string }) {
               {view.reason === 'probe_failed' && probeError ? formatError(probeError) : t(reasonKey(view.reason))}
             </p>
             {view.reason !== 'invalid' && view.url && (
-              <p className="max-w-full break-all font-mono text-[10px] text-ink-faint">{view.url}</p>
-            )}
-            {view.reason !== 'invalid' && view.url && (
-              <a
-                href={view.url}
-                target="_blank"
-                rel="noreferrer"
-                className="mt-1 inline-flex h-7 items-center gap-1.5 rounded-lg border border-rule bg-surface px-2 text-xs text-ink transition-colors hover:bg-sunken"
-              >
-                <ExternalLink size={13} />
-                {t('browserOpenNewTab')}
-              </a>
+              <>
+                <p className="max-w-full break-all font-mono text-[10px] text-ink-faint">{view.url}</p>
+                <a
+                  href={view.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-1 inline-flex h-7 items-center gap-1.5 rounded-lg border border-rule bg-surface px-2 text-xs text-ink transition-colors hover:bg-sunken"
+                >
+                  <ExternalLink size={13} />
+                  {t('browserOpenNewTab')}
+                </a>
+              </>
             )}
           </div>
         )}

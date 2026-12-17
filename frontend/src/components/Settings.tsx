@@ -1,4 +1,4 @@
-import { LocalizedError, type DisplayError } from '@/i18n/core'
+import { asDisplayError, type DisplayError } from '@/i18n/core'
 import { useI18n } from '@/i18n'
 import { ArrowLeft, Download, LogOut, RefreshCw } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -54,7 +54,7 @@ function SettingsPage({ settings, sidebarOpen }: { settings: WorkspaceSettings; 
       await saveSettings({ ...draft, locale: draft.locale || locale })
       navigate(from)
     } catch (error) {
-      setProblem(error instanceof Error ? error : new LocalizedError('error.settings_invalid'))
+      setProblem(asDisplayError(error, 'error.settings_invalid'))
     } finally {
       setBusy(false)
     }

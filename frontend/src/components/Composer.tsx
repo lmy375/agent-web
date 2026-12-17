@@ -1,14 +1,15 @@
-import { LocalizedError, type DisplayError } from '@/i18n/core'
+import { LocalizedError, asDisplayError, type DisplayError } from '@/i18n/core'
 import { useI18n } from '@/i18n'
 import { ArrowUp, CornerDownLeft, Plus, Square } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { AgentDescriptor, ContextUsage, ThreadSummary, TurnSummary } from '@/lib/protocol'
+import type { AgentDescriptor, ContextUsage, OptionGroup, ThreadSummary, TurnSummary } from '@/lib/protocol'
 import { api } from '@/lib/api'
 import { imageFiles, toAttachment, toBlock, attachmentSrc, type Attachment } from '@/lib/images'
 import { ContextMeter } from './ContextMeter'
 import { Button } from './ui/button'
 import { Picker } from './ui/field'
-import { cn, displayGroup } from '@/lib/utils'
+import { displayGroups, modelChoices, settingValue } from '@/lib/descriptors'
+import { cn } from '@/lib/utils'
 
 interface ComposerProps {
   thread: ThreadSummary
@@ -107,7 +108,7 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
         const attachment = await toAttachment(file)
         setAttachments((current) => [...current, attachment])
       } catch (error) {
-        setProblem(error instanceof Error ? error : new LocalizedError('imageReadFailed'))
+        setProblem(asDisplayError(error, 'imageReadFailed'))
       }
     }
   }
@@ -156,13 +157,22 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
   // A thread stored before a knob existed has no value for it, and the
   // harness will use its own default; showing that default is what the next
   // turn will actually do.
-  const setting = (id: string) => thread.options.settings?.[id] ?? runtime?.defaults.settings?.[id] ?? ''
-  const modelOptions = (runtime?.models ?? []).map((m) => ({ value: m.id, label: m.label === 'Default (recommended)' ? t('modelDefault') : m.label }))
-  const groups = (runtime?.groups ?? []).map(displayGroup)
+  const setting = (id: string) => settingValue(thread.options, runtime?.defaults, id)
+  const modelOptions = modelChoices(runtime?.models ?? [], t)
+  const groups = displayGroups(runtime?.groups ?? [])
   // Keep the reasoning control next to the model it affects. The harnesses
   // call this knob `effort` or `thinking`; other settings stay on the left.
   const reasoningGroups = groups.filter((group) => group.id === 'effort' || group.id === 'thinking')
   const otherGroups = groups.filter((group) => group.id !== 'effort' && group.id !== 'thinking')
+  const groupPicker = (group: OptionGroup) => (
+    <Picker
+      key={group.id}
+      title={group.label}
+      value={setting(group.id)}
+      options={group.options}
+      onChange={(value) => onOptions({ settings: { [group.id]: value } })}
+    />
+  )
 
   return (
     <div className="shrink-0 bg-surface">
@@ -252,15 +262,7 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
         </div>
 
         <div className="mt-2 flex flex-wrap items-center gap-x-1 gap-y-2 px-1">
-          {otherGroups.map((group) => (
-            <Picker
-              key={group.id}
-              title={group.label}
-              value={setting(group.id)}
-              options={group.options}
-              onChange={(value) => onOptions({ settings: { [group.id]: value } })}
-            />
-          ))}
+          {otherGroups.map(groupPicker)}
           {!!capabilities?.max_images_per_prompt && (
             <>
               <input ref={fileInput} type="file" accept="image/*" multiple className="hidden" onChange={(event) => { void attach(Array.from(event.target.files ?? [])); event.target.value = '' }} />
@@ -271,15 +273,7 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
           <ContextMeter usage={usage} lastTurn={lastTurn} className="ml-1" />
           <div className="flex-1" />
           {modelOptions.length > 0 && <Picker title={t('model')} value={thread.options.model ?? ''} options={modelOptions} onChange={(model) => onOptions({ model })} />}
-          {reasoningGroups.map((group) => (
-            <Picker
-              key={group.id}
-              title={group.label}
-              value={setting(group.id)}
-              options={group.options}
-              onChange={(value) => onOptions({ settings: { [group.id]: value } })}
-            />
-          ))}
+          {reasoningGroups.map(groupPicker)}
           {canSteer && capabilities?.supports_interrupt !== false && <Button size="sm" variant="quiet" onClick={onInterrupt}><Square size={11} />{t('stop')}</Button>}
         </div>
       </div>

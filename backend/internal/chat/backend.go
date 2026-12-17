@@ -85,6 +85,13 @@ func (n NoSteer) Steer(context.Context, string, string) error {
 	return protocol.Errorf(protocol.CodeCapabilityUnsupported, "%s cannot steer a turn", n.AgentKind)
 }
 
+// NoOptions is embedded by a backend whose harness takes model, effort and
+// similar knobs as arguments of the next prompt, so the stored record already
+// is the whole change and there is nothing to push.
+type NoOptions struct{}
+
+func (NoOptions) SetOptions(context.Context, ThreadRecord) error { return nil }
+
 // NoBackgroundTasks is embedded by a backend whose harness runs nothing outside
 // a turn, so its threads never report a task to stop.
 type NoBackgroundTasks struct{ AgentKind protocol.AgentKind }

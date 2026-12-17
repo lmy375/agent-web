@@ -70,7 +70,7 @@ type Registry struct {
 	// Wired once by the service, which is the only thing that knows every
 	// backend: a row's run state lives in its harness, not in this database.
 	mu       sync.Mutex
-	runState func(threadID string) protocol.ThreadRunState
+	runState func(ThreadRecord) protocol.ThreadRunState
 	publish  func(protocol.ServerEvent)
 }
 
@@ -135,25 +135,26 @@ func (r *Registry) Close() error {
 
 // Wire supplies what composing a ThreadSummary needs. Calling it twice is a
 // wiring bug, not a runtime case, so it simply overwrites.
-func (r *Registry) Wire(runState func(string) protocol.ThreadRunState, publish func(protocol.ServerEvent)) {
+func (r *Registry) Wire(runState func(ThreadRecord) protocol.ThreadRunState, publish func(protocol.ServerEvent)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.runState, r.publish = runState, publish
 }
 
-func (r *Registry) Get(threadID string) (ThreadRecord, bool) {
+// Get reads one record, telling a missing row apart from a database failure.
+func (r *Registry) Get(threadID string) (ThreadRecord, error) {
 	var rec ThreadRecord
 	err := r.db.First(&rec, "thread_id = ?", threadID).Error
-	return rec, err == nil
-}
-
-func (r *Registry) Require(threadID string) (ThreadRecord, error) {
-	rec, ok := r.Get(threadID)
-	if !ok {
+	if err == nil {
+		return rec, nil
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return ThreadRecord{}, protocol.Errorf(protocol.CodeThreadNotFound, "unknown thread %s", threadID)
 	}
-	return rec, nil
+	return ThreadRecord{}, protocol.Errorf(protocol.CodeInternal, "cannot read thread %s: %v", threadID, err)
 }
+
+func (r *Registry) Require(threadID string) (ThreadRecord, error) { return r.Get(threadID) }
 
 // Put inserts or replaces a record and publishes the new row.
 func (r *Registry) Put(rec ThreadRecord) error {
@@ -164,21 +165,16 @@ func (r *Registry) Put(rec ThreadRecord) error {
 	return nil
 }
 
-// Update mutates one record in place, bumps UpdatedAt and publishes the row --
-// so it is for real record changes, and a run state that moved is Republish.
-// A thread the harness knows about but this database does not is silently
-// ignored: a backend may report on a thread the owner deleted a moment ago.
-func (r *Registry) Update(threadID string, mutate func(*ThreadRecord)) {
-	if rec, ok := r.apply(threadID, mutate); ok {
-		r.publishRow(rec)
-	}
-}
-
-// apply is the read-modify-write half of Update, kept separate so the
-// transaction has committed before anything is published: it holds the single
-// connection, and composing a summary reads this registry back.
-func (r *Registry) apply(threadID string, mutate func(*ThreadRecord)) (ThreadRecord, bool) {
+// Update mutates one record in place, bumps UpdatedAt, publishes the row and
+// returns the stored record -- so it is for real record changes, and a run
+// state that moved is Republish. A thread this database does not have comes back
+// as CodeThreadNotFound: a backend may report on a thread the owner deleted a
+// moment ago, and its caller can ignore that.
+func (r *Registry) Update(threadID string, mutate func(*ThreadRecord)) (ThreadRecord, error) {
 	var rec ThreadRecord
+	// The transaction commits before anything is published: it holds the single
+	// connection, so a publish callback that reads the registry back would
+	// deadlock if it ran inside.
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.First(&rec, "thread_id = ?", threadID).Error; err != nil {
 			return err
@@ -188,16 +184,23 @@ func (r *Registry) apply(threadID string, mutate func(*ThreadRecord)) (ThreadRec
 		// lifts the thread back to the top of the directory.
 		return tx.Save(&rec).Error
 	})
-	return rec, err == nil
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ThreadRecord{}, protocol.Errorf(protocol.CodeThreadNotFound, "unknown thread %s", threadID)
+		}
+		return ThreadRecord{}, protocol.Errorf(protocol.CodeInternal, "cannot update thread %s: %v", threadID, err)
+	}
+	r.publishRow(rec)
+	return rec, nil
 }
 
 // Touch bumps UpdatedAt so the thread rises to the top of the directory.
-func (r *Registry) Touch(threadID string) { r.Update(threadID, func(*ThreadRecord) {}) }
+func (r *Registry) Touch(threadID string) { _, _ = r.Update(threadID, func(*ThreadRecord) {}) }
 
 // Republish re-emits a row whose run state moved. The record itself is
 // unchanged, so nothing is written to disk.
 func (r *Registry) Republish(threadID string) {
-	if rec, ok := r.Get(threadID); ok {
+	if rec, err := r.Get(threadID); err == nil {
 		r.publishRow(rec)
 	}
 }
@@ -220,9 +223,8 @@ func (r *Registry) Remove(threadID string) error {
 }
 
 // publishRow emits a row's current state. It must be called with no transaction
-// still open: composing a summary asks a backend for the run state, and a
-// backend answering that reads this registry back -- which on the single
-// connection this database uses would deadlock rather than merely race.
+// still open, so a publish callback is free to read the registry back on its
+// single connection.
 func (r *Registry) publishRow(rec ThreadRecord) {
 	r.mu.Lock()
 	publish := r.publish
@@ -232,15 +234,15 @@ func (r *Registry) publishRow(rec ThreadRecord) {
 	}
 }
 
-// Summary composes a directory row. The run state comes from the thread's
-// backend, so this must never be called from inside a transaction.
+// Summary composes a directory row. The record already carries the kind, so the
+// run state comes from its backend without reading this registry again.
 func (r *Registry) Summary(rec ThreadRecord) protocol.ThreadSummary {
 	r.mu.Lock()
 	runState := r.runState
 	r.mu.Unlock()
 	state := protocol.StateIdle
 	if runState != nil {
-		state = runState(rec.ThreadID)
+		state = runState(rec)
 	}
 	return protocol.ThreadSummary{
 		ThreadID:  rec.ThreadID,
@@ -255,28 +257,26 @@ func (r *Registry) Summary(rec ThreadRecord) protocol.ThreadSummary {
 
 // Page returns rows strictly before the cursor in (updated_at, thread_id)
 // descending order, and whether older ones exist.
-func (r *Registry) Page(cursor *protocol.ThreadKeyset, limit int) ([]protocol.ThreadSummary, bool) {
-	// The row-value comparison is exactly ThreadKeyset.Before. One row past the
-	// limit is read so that "older ones exist" needs no second query.
+func (r *Registry) Page(cursor *protocol.ThreadKeyset, limit int) ([]protocol.ThreadSummary, bool, error) {
+	// The row-value comparison is ThreadKeyset order. One row past the limit is
+	// read so that "older ones exist" needs no second query.
 	query := r.db.Order("updated_at DESC, thread_id DESC").Limit(limit + 1)
 	if cursor != nil {
 		query = query.Where("(updated_at, thread_id) < (?, ?)", cursor.UpdatedAt, cursor.ThreadID)
 	}
 	var records []ThreadRecord
 	if err := query.Find(&records).Error; err != nil {
-		return []protocol.ThreadSummary{}, false
+		return nil, false, protocol.Errorf(protocol.CodeInternal, "cannot list threads: %v", err)
 	}
 	hasMore := len(records) > limit
 	if hasMore {
 		records = records[:limit]
 	}
-	// Find has already read every row and freed the connection, which is what
-	// lets Summary below re-enter this registry.
 	out := make([]protocol.ThreadSummary, 0, len(records))
 	for _, rec := range records {
 		out = append(out, r.Summary(rec))
 	}
-	return out, hasMore
+	return out, hasMore, nil
 }
 
 // Settings reads the workspace settings. An install where nothing has been
