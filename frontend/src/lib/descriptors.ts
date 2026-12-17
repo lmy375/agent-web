@@ -1,15 +1,15 @@
 import type { TranslationKey } from '@/i18n/core'
-import type { OptionGroup, ThreadOptions } from '@/lib/protocol'
+import type { ModelOption, OptionGroup, ThreadOptions } from '@/lib/protocol'
 import { displayGroup } from '@/lib/utils'
 
 type Translate = (key: TranslationKey) => string
 
-/** Picker choices for a harness's models, with the CLI's own default label
- *  shown in the workspace language. */
-export function modelChoices(models: { id: string; label: string }[], t: Translate) {
+/** Picker choices for a harness's models, with the harness's own default
+ *  choice labelled in the workspace language. */
+export function modelChoices(models: ModelOption[], t: Translate) {
   return models.map((model) => ({
     value: model.id,
-    label: model.label === 'Default (recommended)' ? t('modelDefault') : model.label,
+    label: model.default ? t('modelDefault') : model.label,
   }))
 }
 

@@ -101,7 +101,7 @@ func (s *Service) runState(rec ThreadRecord) protocol.ThreadRunState {
 }
 
 func (s *Service) backendFor(threadID string) (Backend, ThreadRecord, error) {
-	rec, err := s.registry.Require(threadID)
+	rec, err := s.registry.Get(threadID)
 	if err != nil {
 		return nil, ThreadRecord{}, err
 	}

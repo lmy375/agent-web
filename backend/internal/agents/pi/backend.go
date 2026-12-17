@@ -28,7 +28,8 @@ var capabilities = protocol.AgentCapabilities{
 // thinkingLevels is pi's one knob, named and valued as `pi --thinking` takes
 // it. pi clamps a level the model cannot do, and the row follows what it kept.
 var thinkingLevels = protocol.OptionGroup{ID: "thinking", Label: "thinking",
-	Options: protocol.Choices("off", "minimal", "low", "medium", "high", "xhigh", "max")}
+	Options:   protocol.Choices("off", "minimal", "low", "medium", "high", "xhigh", "max"),
+	Placement: protocol.PlacementReasoning}
 
 type Options struct {
 	// Bin is the pi executable; empty looks it up on PATH.

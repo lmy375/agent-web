@@ -31,10 +31,14 @@ type serverProcess struct {
 	baseURL string
 	client  *http.Client
 	stopped chan struct{}
+	// exited closes once the process has been reaped and onExit has run.
+	exited chan struct{}
 }
 
-// spawn starts the headless server and waits for it to say where it is.
-func spawn(ctx context.Context, bin, cwd string) (*serverProcess, error) {
+// spawn starts the headless server and waits for it to say where it is. onExit
+// runs once the process is gone, whether the owner stopped it or it died on
+// its own.
+func spawn(ctx context.Context, bin, cwd string, onExit func(error)) (*serverProcess, error) {
 	cmd := exec.Command(bin, "serve", "--hostname", "127.0.0.1", "--port", "0")
 	cmd.Dir = cwd
 	cmd.Env = os.Environ()
@@ -45,16 +49,15 @@ func spawn(ctx context.Context, bin, cwd string) (*serverProcess, error) {
 	}
 	// The address is announced on stderr in some builds and stdout in others.
 	cmd.Stderr = cmd.Stdout
-	stderr, err := cmd.StderrPipe()
-	if err == nil {
-		go io.Copy(io.Discard, stderr)
-	}
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("cannot start %s serve: %w", bin, err)
 	}
 
 	found := make(chan string, 1)
+	// outDone closes once the pipe is drained; Wait may only run after that.
+	outDone := make(chan struct{})
 	go func() {
+		defer close(outDone)
 		scanner := bufio.NewScanner(stdout)
 		for scanner.Scan() {
 			if match := listeningLine.FindStringSubmatch(scanner.Text()); match != nil {
@@ -66,6 +69,14 @@ func spawn(ctx context.Context, bin, cwd string) (*serverProcess, error) {
 		}
 	}()
 
+	exited := make(chan struct{})
+	go func() {
+		<-outDone
+		waitErr := cmd.Wait()
+		onExit(waitErr)
+		close(exited)
+	}()
+
 	select {
 	case base := <-found:
 		return &serverProcess{
@@ -74,12 +85,15 @@ func spawn(ctx context.Context, bin, cwd string) (*serverProcess, error) {
 			// the SSE subscription needs no timeout of its own.
 			client:  &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 8}},
 			stopped: make(chan struct{}),
+			exited:  exited,
 		}, nil
 	case <-time.After(30 * time.Second):
 		_ = cmd.Process.Kill()
+		<-exited
 		return nil, fmt.Errorf("opencode serve did not report a listening address")
 	case <-ctx.Done():
 		_ = cmd.Process.Kill()
+		<-exited
 		return nil, ctx.Err()
 	}
 }
@@ -93,8 +107,8 @@ func (s *serverProcess) stop() {
 	}
 	if s.cmd.Process != nil {
 		_ = s.cmd.Process.Kill()
-		_ = s.cmd.Wait()
 	}
+	<-s.exited
 }
 
 // request performs one JSON call. directory scopes the call to a thread's

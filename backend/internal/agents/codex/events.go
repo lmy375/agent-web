@@ -59,16 +59,16 @@ func (b *Backend) onNotification(method string, params json.RawMessage) {
 			} `json:"turn"`
 		}
 		_ = json.Unmarshal(params, &payload)
-		t.mu.Lock()
+		t.Mu.Lock()
 		t.turnID = payload.Turn.ID
-		clientMessageID := t.turn
+		clientMessageID := t.Turn
 		// A turn Codex opened by itself was never claimed by a prompt, so this
 		// notification is the earliest this thread knows of it.
-		if t.turnStarted.IsZero() {
-			t.turnStarted = time.Now().UTC()
+		if t.TurnStarted.IsZero() {
+			t.TurnStarted = time.Now().UTC()
 		}
-		started := t.turnStarted
-		t.mu.Unlock()
+		started := t.TurnStarted
+		t.Mu.Unlock()
 		b.deps.Publish(protocol.TurnStarted(threadID, clientMessageID, started))
 		b.setState(threadID, protocol.StateRunning)
 
@@ -96,10 +96,10 @@ func (b *Backend) onNotification(method string, params json.RawMessage) {
 		}
 		if json.Unmarshal(params, &payload) == nil && payload.TokenUsage.ModelContextWindow > 0 {
 			usage := payload.TokenUsage.contextUsage()
-			t.mu.Lock()
-			t.contextUsage, t.lastUsage = &usage, payload.TokenUsage.turnUsage()
-			clientMessageID, spent, running := t.turn, *t.lastUsage, !t.turnStarted.IsZero()
-			t.mu.Unlock()
+			t.Mu.Lock()
+			t.ContextUsage, t.lastUsage = &usage, payload.TokenUsage.turnUsage()
+			clientMessageID, spent, running := t.Turn, *t.lastUsage, !t.TurnStarted.IsZero()
+			t.Mu.Unlock()
 			b.deps.Publish(protocol.ContextUsageChanged(threadID, usage))
 			if running {
 				b.deps.Publish(protocol.TurnUsage(threadID, clientMessageID, spent))
@@ -140,9 +140,9 @@ func (b *Backend) onTurnCompleted(threadID string, t *thread, params json.RawMes
 
 	b.resolveAllPending(threadID, t)
 
-	t.mu.Lock()
-	clientMessageID, interrupted := t.turn, t.interrupted
-	t.turn, t.turnID, t.interrupted = "", "", false
+	t.Mu.Lock()
+	clientMessageID, interrupted := t.Turn, t.Interrupted
+	t.Turn, t.turnID, t.Interrupted = "", "", false
 	status := turnStatus(payload.Turn.Status)
 	if interrupted {
 		status = protocol.TurnInterrupted
@@ -150,11 +150,11 @@ func (b *Backend) onTurnCompleted(threadID string, t *thread, params json.RawMes
 	// Codex reports no cost, so the summary carries only what it does report.
 	summary := protocol.TurnSummary{
 		Status: status, Usage: t.lastUsage,
-		StartedAt: t.turnStarted, FinishedAt: time.Now().UTC(),
+		StartedAt: t.TurnStarted, FinishedAt: time.Now().UTC(),
 	}
-	t.turnStarted = time.Time{}
-	t.lastTurn = &summary
-	t.mu.Unlock()
+	t.TurnStarted = time.Time{}
+	t.LastTurn = &summary
+	t.Mu.Unlock()
 
 	if payload.Turn.Error != nil && !interrupted {
 		b.deps.Publish(protocol.StreamError(threadID, protocol.ErrOther, payload.Turn.Error.Message, false))
@@ -170,9 +170,9 @@ func (b *Backend) onItemStarted(threadID string, t *thread, params json.RawMessa
 	if !ok || !parsed.isTool() {
 		return
 	}
-	t.mu.Lock()
+	t.Mu.Lock()
 	t.tools[parsed.ID] = true
-	t.mu.Unlock()
+	t.Mu.Unlock()
 	// Codex delivers the whole input up front, so the card is complete at once:
 	// start and end back to back, with no tool_input_delta in between.
 	b.deps.Publish(protocol.ToolUseStart(threadID, parsed.ID, 0, parsed.ID, parsed.toolName(), parsed.toolKind(), nil))
@@ -208,10 +208,10 @@ func (b *Backend) onItemCompleted(threadID string, t *thread, params json.RawMes
 		b.deps.Publish(protocol.ContextBoundary(threadID, protocol.CompactAuto, nil))
 
 	case parsed.isTool():
-		t.mu.Lock()
+		t.Mu.Lock()
 		started := t.tools[parsed.ID]
 		delete(t.tools, parsed.ID)
-		t.mu.Unlock()
+		t.Mu.Unlock()
 		if !started {
 			// A tool that completed without a start (a resumed thread replaying
 			// one) still needs its card before its result.
@@ -271,9 +271,9 @@ func (b *Backend) onRequest(id json.RawMessage, method string, params json.RawMe
 	requestID := fmt.Sprintf("codex-%s", strings.Trim(string(id), `"`))
 	request := protocol.InteractionRequest{RequestID: requestID, CreatedAt: time.Now().UTC(), Payload: payload}
 
-	t.mu.Lock()
+	t.Mu.Lock()
 	t.pending[requestID] = &approval{rpcID: id, method: method, request: request}
-	t.mu.Unlock()
+	t.Mu.Unlock()
 	b.deps.Publish(protocol.InteractionRequested(threadID, request))
 	b.setState(threadID, protocol.StateWaitingInput)
 }
@@ -402,13 +402,13 @@ func approvalResult(method string, decision protocol.InteractionDecision) map[st
 // resolveAllPending declines everything still open, which is what the end of a
 // turn does to a prompt nobody answered.
 func (b *Backend) resolveAllPending(threadID string, t *thread) {
-	t.mu.Lock()
+	t.Mu.Lock()
 	open := make([]*approval, 0, len(t.pending))
 	for _, a := range t.pending {
 		open = append(open, a)
 	}
 	t.pending = map[string]*approval{}
-	t.mu.Unlock()
+	t.Mu.Unlock()
 	if len(open) == 0 {
 		return
 	}
@@ -421,8 +421,9 @@ func (b *Backend) resolveAllPending(threadID string, t *thread) {
 	}
 }
 
-// resolve maps a Codex thread id to ours, consulting the registry once for a
-// thread the server knows about after a restart on its side.
+// resolve maps a Codex thread id to ours from the live mapping; a thread the
+// app-server knows about after its own restart is re-registered by openThread
+// on the next prompt.
 func (b *Backend) resolve(nativeID string) (string, bool) {
 	if nativeID == "" {
 		return "", false

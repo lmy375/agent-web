@@ -96,9 +96,6 @@ func start(spec launch, h handlers) (*process, error) {
 	return &process{Process: proc}, nil
 }
 
-// send writes one line pi will not answer, such as an extension_ui_response.
-func (p *process) send(v any) error { return p.Send(v) }
-
 // request sends one command and waits for its response. cmd must marshal to
 // an object carrying at least {"type": ...}; the id is added here. A response
 // with success:false is returned as an error carrying pi's message.

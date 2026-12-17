@@ -21,11 +21,16 @@ export function DirectoryPicker({
   const { t, formatError } = useI18n()
   const [listing, setListing] = useState<DirListing | null>(null)
   const [typed, setTyped] = useState(value)
+  const [syncedValue, setSyncedValue] = useState(value)
   const [problem, setProblem] = useState<DisplayError | null>(null)
   const [browsing, setBrowsing] = useState(false)
   const root = useRef<HTMLDivElement>(null)
 
-  useEffect(() => setTyped(value), [value])
+  // A path chosen elsewhere, such as from the popover, replaces the draft.
+  if (syncedValue !== value) {
+    setSyncedValue(value)
+    setTyped(value)
+  }
 
   // Listed even while the popover is shut, because a typed path that cannot be
   // read should say so before the thread is started.

@@ -147,13 +147,7 @@ func (s *session) startProcess(ctx context.Context, rec chat.ThreadRecord) error
 	s.launchedEffort = rec.Options.Setting("effort")
 	s.Mu.Unlock()
 
-	// initialize is what switches the CLI into the control protocol; until it
-	// answers, can_use_tool prompts would have nowhere to go.
-	// perTaskStopAffordance says this client offers a stop control per
-	// background task, which is what keeps an interrupt to the running turn
-	// instead of killing every background agent with it.
-	request := map[string]any{"subtype": "initialize", "hooks": nil, "perTaskStopAffordance": true}
-	if _, err := proc.control(ctx, request, initializeTimeout); err != nil {
+	if _, err := proc.control(ctx, initializeRequest(true), initializeTimeout); err != nil {
 		s.StopProcess((*process).Stop)
 		return protocol.Errorf(protocol.CodeAgentUnavailable, "claude did not initialize: %v", err)
 	}
@@ -323,14 +317,17 @@ func (s *session) applyOptions(ctx context.Context, rec chat.ThreadRecord) error
 }
 
 func (s *session) respond(requestID string, decision protocol.InteractionDecision) error {
+	// The send happens under Mu so resolveAllPending cannot close the channel
+	// between the lookup and the hand-off.
 	s.Mu.Lock()
+	defer s.Mu.Unlock()
 	p, ok := s.pending[requestID]
-	s.Mu.Unlock()
 	if !ok {
 		return protocol.Errorf(protocol.CodeInteractionNotPending, "no pending interaction %s", requestID)
 	}
 	select {
 	case p.answered <- decision:
+		delete(s.pending, requestID)
 		return nil
 	default:
 		return protocol.Errorf(protocol.CodeInteractionNotPending, "interaction %s was already answered", requestID)
@@ -392,13 +389,13 @@ func (s *session) onControlRequest(requestID, subtype string, payload json.RawMe
 // resolveAllPending ends every unanswered request, which is what an interrupt
 // or a finished turn does to them.
 func (s *session) resolveAllPending() {
+	// Entries are removed as they are closed, under the same lock respond
+	// sends under, so a second call never closes a channel twice and a late
+	// answer never lands on a closed channel.
 	s.Mu.Lock()
-	waiting := make([]*pending, 0, len(s.pending))
-	for _, p := range s.pending {
-		waiting = append(waiting, p)
-	}
-	s.Mu.Unlock()
-	for _, p := range waiting {
+	defer s.Mu.Unlock()
+	for id, p := range s.pending {
+		delete(s.pending, id)
 		close(p.answered)
 	}
 }

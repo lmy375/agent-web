@@ -16,6 +16,12 @@ function splitSuffix(value: string): [string, string] {
   return index < 0 ? [value, ''] : [value.slice(0, index), value.slice(index)]
 }
 
+const hostPattern = /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(?:\/|$)/i
+const domainPattern = /^(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:\/|$)/i
+const localFilePattern = /\.(?:html?|xhtml)$/i
+const fileScheme = /^file:\/\//i
+const httpScheme = /^https?:\/\//i
+
 /** Turn what the address bar holds into an iframe source: an http(s) URL, or
  *  a local file path mapped onto the preview route. Relative paths resolve
  *  against the active thread's directory. */
@@ -23,7 +29,7 @@ export function resolveBrowserTarget(raw: string, root: string | null): BrowserT
   const value = raw.trim()
   if (!value) return null
 
-  if (/^file:\/\//i.test(value)) {
+  if (fileScheme.test(value)) {
     try {
       const parsed = new URL(value)
       return { kind: 'local', src: previewURL(decodeURIComponent(parsed.pathname), parsed.search + parsed.hash) }
@@ -31,7 +37,7 @@ export function resolveBrowserTarget(raw: string, root: string | null): BrowserT
       return { kind: 'invalid' }
     }
   }
-  if (/^https?:\/\//i.test(value)) {
+  if (httpScheme.test(value)) {
     try {
       const parsed = new URL(value)
       if (!parsed.hostname) return { kind: 'invalid' }
@@ -42,10 +48,7 @@ export function resolveBrowserTarget(raw: string, root: string | null): BrowserT
   }
 
   const [pathPart, suffix] = splitSuffix(value)
-  const hostPattern = /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(?:\/|$)/i
-  const domainPattern = /^(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:\/|$)/i
-  const localFile = /\.(?:html?|xhtml)$/i.test(pathPart)
-  const hostLike = hostPattern.test(pathPart) || (!localFile && domainPattern.test(pathPart))
+  const hostLike = hostPattern.test(pathPart) || (!localFilePattern.test(pathPart) && domainPattern.test(pathPart))
   if (hostLike) return { kind: 'remote', url: `http://${value}` }
 
   let path = pathPart

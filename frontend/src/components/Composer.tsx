@@ -2,7 +2,7 @@ import { LocalizedError, asDisplayError, type DisplayError } from '@/i18n/core'
 import { useI18n } from '@/i18n'
 import { ArrowUp, CornerDownLeft, Plus, Square } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { AgentDescriptor, ContextUsage, OptionGroup, ThreadSummary, TurnSummary } from '@/lib/protocol'
+import type { AgentDescriptor, ContextUsage, ImageBlock, OptionGroup, ThreadOptions, ThreadSummary, TurnSummary } from '@/lib/protocol'
 import { api } from '@/lib/api'
 import { imageFiles, toAttachment, toBlock, attachmentSrc, type Attachment } from '@/lib/images'
 import { ContextMeter } from './ContextMeter'
@@ -16,10 +16,10 @@ interface ComposerProps {
   descriptor: AgentDescriptor | undefined
   busy: boolean
   /** Resolves false when the prompt never reached the harness. */
-  onPrompt: (text: string, images: ReturnType<typeof toBlock>[]) => Promise<boolean>
+  onPrompt: (text: string, images: ImageBlock[]) => Promise<boolean>
   onSteer: (text: string) => void
   onInterrupt: () => void
-  onOptions: (options: { model?: string; settings?: Record<string, string> }) => void
+  onOptions: (options: Partial<ThreadOptions>) => void
   usage: ContextUsage | null
   lastTurn: TurnSummary | null
 }
@@ -33,7 +33,7 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [problem, setProblem] = useState<DisplayError | null>(null)
   const [menu, setMenu] = useState<Menu>(null)
-  const [files, setFiles] = useState<string[]>([])
+  const [fileResult, setFileResult] = useState<{ query: string; paths: string[] }>({ query: '', paths: [] })
   const [highlight, setHighlight] = useState(0)
   const fileInput = useRef<HTMLInputElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
@@ -57,14 +57,12 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
   }, [menu, runtime])
 
   useEffect(() => {
-    if (menu?.kind !== 'file' || menu.query.length < 1) {
-      setFiles([])
-      return
-    }
+    if (menu?.kind !== 'file' || menu.query.length < 1) return
+    const query = menu.query
     let live = true
     const timer = setTimeout(async () => {
-      const result = await api.searchFiles(thread.thread_id, menu.query).catch(() => null)
-      if (live && result) setFiles(result.paths)
+      const result = await api.searchFiles(thread.thread_id, query).catch(() => null)
+      if (live && result) setFileResult({ query, paths: result.paths })
     }, 120)
     return () => {
       live = false
@@ -72,16 +70,18 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
     }
   }, [menu, thread.thread_id])
 
-  useEffect(() => setHighlight(0), [menu?.query, menu?.kind])
+  const files = menu?.kind === 'file' && fileResult.query === menu.query ? fileResult.paths : []
 
   /** A menu opens on a `/` at the very start, or on an `@` anywhere. */
   function readMenu(value: string, caret: number) {
     const before = value.slice(0, caret)
     const slash = /^\/([\w:-]*)$/.exec(before)
-    if (slash) return setMenu({ kind: 'slash', query: slash[1], from: 0 })
-    const at = /(^|\s)@([^\s]*)$/.exec(before)
-    if (at) return setMenu({ kind: 'file', query: at[2], from: caret - at[2].length - 1 })
-    setMenu(null)
+    const at = slash ? null : /(^|\s)@([^\s]*)$/.exec(before)
+    const next: Menu = slash
+      ? { kind: 'slash', query: slash[1], from: 0 }
+      : at ? { kind: 'file', query: at[2], from: caret - at[2].length - 1 } : null
+    if (next?.kind !== menu?.kind || next?.query !== menu?.query) setHighlight(0)
+    setMenu(next)
   }
 
   function accept(value: string) {
@@ -105,10 +105,10 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
     if (room <= 0) return setProblem(new LocalizedError('imageLimit', { agent: descriptor?.label ?? thread.agent_kind, count: capabilities?.max_images_per_prompt ?? 0 }))
     for (const file of list.slice(0, room)) {
       try {
-        const attachment = await toAttachment(file)
+        const attachment = await toAttachment(file, t('pastedImage'))
         setAttachments((current) => [...current, attachment])
       } catch (error) {
-        setProblem(asDisplayError(error, 'imageReadFailed'))
+        setProblem(asDisplayError(error, 'error.imageRead'))
       }
     }
   }
@@ -160,10 +160,10 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
   const setting = (id: string) => settingValue(thread.options, runtime?.defaults, id)
   const modelOptions = modelChoices(runtime?.models ?? [], t)
   const groups = displayGroups(runtime?.groups ?? [])
-  // Keep the reasoning control next to the model it affects. The harnesses
-  // call this knob `effort` or `thinking`; other settings stay on the left.
-  const reasoningGroups = groups.filter((group) => group.id === 'effort' || group.id === 'thinking')
-  const otherGroups = groups.filter((group) => group.id !== 'effort' && group.id !== 'thinking')
+  // Where a group sits in the row is the harness's declaration, so the
+  // reasoning knob stays next to the model it affects.
+  const reasoningGroups = groups.filter((group) => group.placement === 'reasoning')
+  const otherGroups = groups.filter((group) => group.placement !== 'reasoning')
   const groupPicker = (group: OptionGroup) => (
     <Picker
       key={group.id}

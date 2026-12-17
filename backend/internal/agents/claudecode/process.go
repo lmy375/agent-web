@@ -103,6 +103,18 @@ func dispatch(p *harness.Process, line json.RawMessage, h handlers) {
 	}
 }
 
+// initializeRequest switches the CLI into the control protocol; until it
+// answers, can_use_tool prompts would have nowhere to go. perTaskStop adds the
+// client's per-task stop affordance, which keeps an interrupt aimed at the
+// running turn instead of killing every background agent with it.
+func initializeRequest(perTaskStop bool) map[string]any {
+	request := map[string]any{"subtype": "initialize", "hooks": nil}
+	if perTaskStop {
+		request["perTaskStopAffordance"] = true
+	}
+	return request
+}
+
 // control sends one control request and waits for its response. request must
 // marshal to an object carrying at least {"subtype": ...}.
 func (p *process) control(ctx context.Context, request any, timeout time.Duration) (json.RawMessage, error) {

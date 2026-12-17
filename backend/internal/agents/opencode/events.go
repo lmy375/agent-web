@@ -92,15 +92,15 @@ func (b *Backend) onPartUpdated(threadID string, t *thread, properties json.RawM
 
 	switch p.Type {
 	case "text", "reasoning":
-		t.mu.Lock()
+		t.Mu.Lock()
 		t.parts[p.ID] = p.Type
-		t.mu.Unlock()
+		t.Mu.Unlock()
 
 	case "tool":
-		t.mu.Lock()
+		t.Mu.Lock()
 		started := t.tools[p.CallID]
 		t.tools[p.CallID] = true
-		t.mu.Unlock()
+		t.Mu.Unlock()
 		if !started {
 			b.deps.Publish(protocol.ToolUseStart(threadID, p.MessageID, t.blockIndex(p.MessageID, p.ID), p.CallID, p.Tool, toolKind(p.Tool), nil))
 			input := json.RawMessage("{}")
@@ -111,9 +111,9 @@ func (b *Backend) onPartUpdated(threadID string, t *thread, properties json.RawM
 		}
 		if p.State != nil && p.State.Status != "running" && p.State.Status != "pending" {
 			output, failed := toolResult(p)
-			t.mu.Lock()
+			t.Mu.Lock()
 			delete(t.tools, p.CallID)
-			t.mu.Unlock()
+			t.Mu.Unlock()
 			b.deps.Publish(protocol.ToolResult(threadID, p.CallID, []protocol.ContentBlock{protocol.Text(output)}, failed))
 		}
 	}
@@ -129,9 +129,9 @@ func (b *Backend) onPartDelta(threadID string, t *thread, properties json.RawMes
 	if json.Unmarshal(properties, &payload) != nil || payload.Delta == "" {
 		return
 	}
-	t.mu.Lock()
+	t.Mu.Lock()
 	kind := t.parts[payload.PartID]
-	t.mu.Unlock()
+	t.Mu.Unlock()
 	index := t.blockIndex(payload.MessageID, payload.PartID)
 	if kind == "reasoning" {
 		b.deps.Publish(protocol.ThinkingDelta(threadID, payload.MessageID, index, payload.Delta, nil))
@@ -162,13 +162,13 @@ func (b *Backend) onMessageUpdated(threadID string, properties json.RawMessage) 
 		if blocks := contentBlocks(t.take(payload.Info.ID)); len(blocks) > 0 {
 			b.deps.Publish(protocol.AssistantMessage(threadID, payload.Info.ID, blocks, nil))
 		}
-		t.mu.Lock()
-		clientMessageID, running := t.turn, !t.turnStarted.IsZero()
+		t.Mu.Lock()
+		clientMessageID, running := t.Turn, !t.TurnStarted.IsZero()
 		if spent := payload.Info.usage(); spent != nil && running {
 			t.turnUsage[payload.Info.ID] = *spent
 		}
 		total := t.spent()
-		t.mu.Unlock()
+		t.Mu.Unlock()
 		if running {
 			b.deps.Publish(protocol.TurnUsage(threadID, clientMessageID, total))
 		}
@@ -181,9 +181,9 @@ func (b *Backend) onMessageUpdated(threadID string, properties json.RawMessage) 
 			Categories: []protocol.ContextCategory{},
 		}
 		if t, ok := b.thread(threadID); ok {
-			t.mu.Lock()
-			t.contextUsage = &usage
-			t.mu.Unlock()
+			t.Mu.Lock()
+			t.ContextUsage = &usage
+			t.Mu.Unlock()
 		}
 		b.deps.Publish(protocol.ContextUsageChanged(threadID, usage))
 	}
@@ -270,9 +270,9 @@ func (b *Backend) onQuestionAsked(threadID string, t *thread, properties json.Ra
 }
 
 func (b *Backend) addPending(threadID string, t *thread, request protocol.InteractionRequest) {
-	t.mu.Lock()
+	t.Mu.Lock()
 	t.pending[request.RequestID] = request
-	t.mu.Unlock()
+	t.Mu.Unlock()
 	b.deps.Publish(protocol.InteractionRequested(threadID, request))
 	b.setState(threadID, protocol.StateWaitingInput)
 }
@@ -293,11 +293,11 @@ func (b *Backend) forgetPending(threadID string, t *thread, properties json.RawM
 		return
 	}
 	requestID := "opencode:" + id
-	t.mu.Lock()
+	t.Mu.Lock()
 	_, waiting := t.pending[requestID]
 	delete(t.pending, requestID)
-	running := t.turn != ""
-	t.mu.Unlock()
+	running := t.Turn != ""
+	t.Mu.Unlock()
 	if !waiting {
 		return
 	}
@@ -320,8 +320,8 @@ func (b *Backend) resolve(sessionID string) (string, bool) {
 // remember keeps the latest version of one part, in the order the parts first
 // appeared, so a settled message can be rebuilt without asking the server.
 func (t *thread) remember(p part) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	t.Mu.Lock()
+	defer t.Mu.Unlock()
 	parts := t.assembling[p.MessageID]
 	for i := range parts {
 		if parts[i].ID == p.ID {
@@ -333,7 +333,6 @@ func (t *thread) remember(p part) {
 	t.assembling[p.MessageID] = append(parts, p)
 }
 
-// take removes and returns one message's collected parts.
 // spent totals what this turn has cost so far. The caller holds the lock.
 func (t *thread) spent() protocol.Usage {
 	var total protocol.Usage
@@ -343,9 +342,10 @@ func (t *thread) spent() protocol.Usage {
 	return total
 }
 
+// take removes and returns one message's collected parts.
 func (t *thread) take(messageID string) []part {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	t.Mu.Lock()
+	defer t.Mu.Unlock()
 	parts := t.assembling[messageID]
 	delete(t.assembling, messageID)
 	delete(t.blocks, messageID)
@@ -355,8 +355,8 @@ func (t *thread) take(messageID string) []part {
 // blockIndex is where one part's content belongs in its message, assigned on
 // first sight because OpenCode itself numbers nothing.
 func (t *thread) blockIndex(messageID, partID string) int {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	t.Mu.Lock()
+	defer t.Mu.Unlock()
 	byPart := t.blocks[messageID]
 	if byPart == nil {
 		byPart = map[string]int{}

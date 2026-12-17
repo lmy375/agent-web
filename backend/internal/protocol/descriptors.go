@@ -6,6 +6,9 @@ type ModelOption struct {
 	ID          string  `json:"id"`
 	Label       string  `json:"label"`
 	Description *string `json:"description"`
+	// Default marks the harness's own default choice, whose label the client
+	// shows in the workspace language.
+	Default bool `json:"default,omitempty"`
 }
 
 // OptionChoice is one value a group takes, spelled exactly as the harness
@@ -26,16 +29,20 @@ func Choices(values ...string) []OptionChoice {
 	return out
 }
 
+// PlacementReasoning marks the knob that steers how hard the model thinks;
+// the composer keeps that group beside the model picker.
+const PlacementReasoning = "reasoning"
+
 // OptionGroup is one knob a kind offers, in that kind's own vocabulary: the id
 // is the harness's own parameter name and every value reaches it untranslated.
-// Nothing here is interpreted. A harness that splits a decision across two
-// parameters therefore declares two groups rather than folding them into one:
-// folding is what once made a single control mean opposite things on two
-// harnesses.
+// A harness that splits a decision across two parameters therefore declares
+// two groups rather than folding them into one: folding is what once made a
+// single control mean opposite things on two harnesses.
 type OptionGroup struct {
-	ID      string         `json:"id"`
-	Label   string         `json:"label"`
-	Options []OptionChoice `json:"options"`
+	ID        string         `json:"id"`
+	Label     string         `json:"label"`
+	Options   []OptionChoice `json:"options"`
+	Placement string         `json:"placement,omitempty"`
 }
 
 // SlashCommandInfo feeds the composer's autocomplete.

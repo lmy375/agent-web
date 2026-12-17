@@ -132,7 +132,7 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 
 	probeCtx, cancel := context.WithTimeout(ctx, initializeTimeout)
 	defer cancel()
-	response, err := proc.control(probeCtx, map[string]any{"subtype": "initialize", "hooks": nil}, initializeTimeout)
+	response, err := proc.control(probeCtx, initializeRequest(false), initializeTimeout)
 	if err != nil {
 		info.UnavailableReason = protocol.Ptr("claude did not answer initialize: " + err.Error())
 		return info
@@ -251,11 +251,16 @@ func (b *Backend) LiveState(threadID string) chat.LiveState {
 }
 
 func (b *Backend) Transcript(_ context.Context, rec chat.ThreadRecord, before string, limit int) (protocol.TranscriptPage, error) {
-	sessionID := rec.NativeID
-	if sessionID == "" {
-		sessionID = chat.LocalID(rec.ThreadID)
+	return readTranscript(rec.ThreadID, rec.Cwd, sessionID(rec), before, limit)
+}
+
+// sessionID is the CLI session a thread owns: the native id it reported, or
+// the deterministic one the first launch was told to use.
+func sessionID(rec chat.ThreadRecord) string {
+	if rec.NativeID != "" {
+		return rec.NativeID
 	}
-	return readTranscript(rec.ThreadID, rec.Cwd, sessionID, before, limit)
+	return chat.LocalID(rec.ThreadID)
 }
 
 func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protocol.ClientCommand) error {
@@ -300,11 +305,7 @@ func (b *Backend) Discard(_ context.Context, rec chat.ThreadRecord) error {
 	if s, ok := b.sessions.Delete(rec.ThreadID); ok {
 		s.StopProcess((*process).Stop)
 	}
-	sessionID := rec.NativeID
-	if sessionID == "" {
-		sessionID = chat.LocalID(rec.ThreadID)
-	}
-	if path := transcriptPath(rec.Cwd, sessionID); path != "" {
+	if path := transcriptPath(rec.Cwd, sessionID(rec)); path != "" {
 		_ = os.Remove(path)
 	}
 	return nil

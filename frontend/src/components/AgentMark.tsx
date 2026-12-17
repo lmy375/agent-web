@@ -37,12 +37,3 @@ export function AgentMark({ kind, label, className }: { kind: AgentKind; label?:
     </span>
   )
 }
-
-/** The bar down the left of a row, which is where run state lives. */
-export function StateBar({ state }: { state: string }) {
-  const tone =
-    state === 'running' || state === 'starting' ? 'bg-running'
-    : state === 'waiting_input' ? 'bg-waiting'
-    : 'bg-transparent'
-  return <span className={cn('absolute inset-y-1 left-0 w-[3px] rounded-r-sm', tone, state === 'running' && 'breathe')} />
-}

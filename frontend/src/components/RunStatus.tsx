@@ -6,6 +6,7 @@ import type { RunState, RunningTurn, TurnSummary, Usage } from '@/lib/protocol'
 import type { Item } from '@/store/transcript'
 import { latestThought, type ActivityEntry } from '@/lib/transcriptPresentation'
 import { cn, compactTokens } from '@/lib/utils'
+import { Tooltip } from './ui/tooltip'
 
 /**
  * The last line of the conversation: how long the turn has been going, what it
@@ -21,6 +22,20 @@ export function RunStatus({ running, state, items, current, last }: {
   current: RunningTurn | null
   last: TurnSummary | null
 }) {
+  if (!running && !last) return null
+  // A new turn mounts a fresh body, so its clock starts from the current
+  // second rather than from whatever the previous turn left behind.
+  const key = running ? (current?.started_at ?? 'starting') : 'settled'
+  return <RunStatusBody key={key} running={running} state={state} items={items} current={current} last={last} />
+}
+
+function RunStatusBody({ running, state, items, current, last }: {
+  running: boolean
+  state: RunState
+  items: Item[]
+  current: RunningTurn | null
+  last: TurnSummary | null
+}) {
   const { t } = useI18n()
   // The seconds tick inside this component alone: a clock in the store would
   // re-render the whole transcript, and the scroller's follow-the-bottom effect
@@ -28,12 +43,9 @@ export function RunStatus({ running, state, items, current, last }: {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (!running) return
-    setNow(Date.now())
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [running])
-
-  if (!running && !last) return null
 
   const activity = latestActivity(items)
 
@@ -87,10 +99,7 @@ function Tokens({ usage, cost, elapsed }: { usage: Usage; cost: number | null; e
         ))}
       </button>
 
-      <div
-        role="tooltip"
-        className="pointer-events-none absolute bottom-full left-0 z-10 mb-1.5 hidden w-56 rounded-lg border border-rule bg-surface p-2.5 text-[0.6875rem] leading-relaxed shadow-[0_6px_24px_-8px_#26262433] group-focus-within:block group-hover:block"
-      >
+      <Tooltip className="w-56">
         {elapsed && (
           <div className="flex items-baseline justify-between gap-2">
             <span className="text-ink-soft">{t('runStatus.elapsed')}</span>
@@ -111,7 +120,7 @@ function Tokens({ usage, cost, elapsed }: { usage: Usage; cost: number | null; e
             <span className="font-mono text-ink">${cost.toFixed(3)}</span>
           </div>
         )}
-      </div>
+      </Tooltip>
     </div>
   )
 }

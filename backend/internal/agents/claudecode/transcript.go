@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lmy375/agent-web/backend/internal/agents/harness"
 	"github.com/lmy375/agent-web/backend/internal/protocol"
 )
 
@@ -69,11 +70,7 @@ func readTranscript(threadID, cwd, sessionID string, before string, limit int) (
 	}
 	defer file.Close()
 
-	type keyed struct {
-		id    string
-		entry protocol.TranscriptEntry
-	}
-	entries := []keyed{}
+	entries := []harness.Keyed{}
 
 	// The CLI writes one `assistant` line per content block, all under the same
 	// message id, with the `user` lines carrying tool results in between; an
@@ -93,45 +90,22 @@ func readTranscript(threadID, cwd, sessionID string, before string, limit int) (
 		if line.Type == "assistant" {
 			blocks := contentBlocks(line.Message.blocks())
 			if at, opened := assistantAt[line.Message.ID]; opened && line.Message.ID != "" {
-				grown := entries[at].entry.(protocol.AssistantMessageEvent)
+				grown := entries[at].Entry.(protocol.AssistantMessageEvent)
 				grown.Blocks = append(grown.Blocks, blocks...)
-				entries[at].entry = grown
+				entries[at].Entry = grown
 				continue
 			}
 			assistantAt[line.Message.ID] = len(entries)
 			message := protocol.AssistantMessage(threadID, line.Message.ID, blocks, nil).At(line.Timestamp)
-			entries = append(entries, keyed{line.UUID, message})
+			entries = append(entries, harness.Keyed{ID: line.UUID, Entry: message})
 			continue
 		}
 		for _, entry := range transcriptEntries(threadID, line) {
-			entries = append(entries, keyed{line.UUID, entry})
+			entries = append(entries, harness.Keyed{ID: line.UUID, Entry: entry})
 		}
 	}
 
-	// The whole file is in memory either way, so paging back from `before` is
-	// a slice; both harnesses store one file per thread and neither indexes it.
-	end := len(entries)
-	if before != "" {
-		for i, e := range entries {
-			if e.id == before {
-				end = i
-				break
-			}
-		}
-	}
-	start := end - limit
-	if start < 0 {
-		start = 0
-	}
-	page := protocol.TranscriptPage{Entries: make([]protocol.TranscriptEntry, 0, end-start)}
-	for _, e := range entries[start:end] {
-		page.Entries = append(page.Entries, e.entry)
-	}
-	if start > 0 {
-		cursor := entries[start].id
-		page.NextCursor = &cursor
-	}
-	return page, nil
+	return harness.PageEntries(entries, before, limit), nil
 }
 
 func transcriptEntries(threadID string, line transcriptLine) []protocol.TranscriptEntry {

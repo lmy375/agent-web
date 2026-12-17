@@ -282,7 +282,7 @@ type serverInfo struct {
 func (s serverInfo) modelOptions() []protocol.ModelOption {
 	out := make([]protocol.ModelOption, 0, len(s.Models))
 	for _, m := range s.Models {
-		option := protocol.ModelOption{ID: m.Value, Label: m.DisplayName}
+		option := protocol.ModelOption{ID: m.Value, Label: m.DisplayName, Default: m.Value == "default"}
 		if m.Description != "" {
 			description := m.Description
 			option.Description = &description
@@ -327,7 +327,7 @@ func (s serverInfo) optionGroups() []protocol.OptionGroup {
 		}
 	}
 	if len(efforts) > 0 {
-		out = append(out, protocol.OptionGroup{ID: "effort", Label: "effort", Options: efforts})
+		out = append(out, protocol.OptionGroup{ID: "effort", Label: "effort", Options: efforts, Placement: protocol.PlacementReasoning})
 	}
 	return out
 }

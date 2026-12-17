@@ -3,7 +3,8 @@ import { zh } from './zh.ts'
 
 export type Locale = 'en' | 'zh'
 export type Params = Record<string, string | number>
-export type DisplayError = Error | string
+/** A thrown error or a server error record rendered without being thrown. */
+export type DisplayError = Error | string | { code?: string; message: string }
 export const localeTag: Record<Locale, string> = { en: 'en-US', zh: 'zh-CN' }
 export const messages = { en, zh }
 export type { TranslationKey }
@@ -47,7 +48,7 @@ export function errorMessage(locale: Locale, error: DisplayError): string {
   if (/^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.)$/.test(message)) {
     return translate(locale, 'error.unreachable')
   }
-  const code = typeof error === 'object' && 'code' in error ? String(error.code) : ''
+  const code = typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : ''
   const key = `error.${code}`
   if (Object.hasOwn(en, key)) {
     const summary = translate(locale, key as TranslationKey)

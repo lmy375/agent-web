@@ -293,7 +293,7 @@ func (s *session) respond(requestID string, decision protocol.InteractionDecisio
 		s.Publish(protocol.InteractionResolved(s.ThreadID, requestID, nil))
 		return protocol.Errorf(protocol.CodeAgentUnavailable, "%v", harness.ErrGone)
 	}
-	if err := proc.send(uiResponse(requestID, p.method, decision)); err != nil {
+	if err := proc.Send(uiResponse(requestID, p.method, decision)); err != nil {
 		s.Publish(protocol.InteractionResolved(s.ThreadID, requestID, nil))
 		return protocol.Errorf(protocol.CodeAgentUnavailable, "cannot answer pi: %v", err)
 	}
@@ -315,7 +315,7 @@ func (s *session) cancelPending() {
 	s.Mu.Unlock()
 	for id := range waiting {
 		if proc != nil {
-			_ = proc.send(map[string]any{"type": "extension_ui_response", "id": id, "cancelled": true})
+			_ = proc.Send(map[string]any{"type": "extension_ui_response", "id": id, "cancelled": true})
 		}
 		s.Publish(protocol.InteractionResolved(s.ThreadID, id, nil))
 	}

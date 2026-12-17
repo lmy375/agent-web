@@ -154,8 +154,6 @@ func (r *Registry) Get(threadID string) (ThreadRecord, error) {
 	return ThreadRecord{}, protocol.Errorf(protocol.CodeInternal, "cannot read thread %s: %v", threadID, err)
 }
 
-func (r *Registry) Require(threadID string) (ThreadRecord, error) { return r.Get(threadID) }
-
 // Put inserts or replaces a record and publishes the new row.
 func (r *Registry) Put(rec ThreadRecord) error {
 	if err := r.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&rec).Error; err != nil {

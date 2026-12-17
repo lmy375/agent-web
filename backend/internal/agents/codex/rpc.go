@@ -95,7 +95,7 @@ func (c *client) notify(method string, params any) error {
 // the caller only needs to know the request succeeded.
 func (c *client) call(ctx context.Context, method string, params any, out any) error {
 	raw, err := c.Request(ctx, requestTimeout, func(id string) any {
-		return map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "method": method, "params": params}
+		return map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}
 	})
 	if err != nil {
 		return err

@@ -140,7 +140,7 @@ function ItemView({ item }: { item: Exclude<Item, { kind: 'assistant' }> }) {
       return (
         <div className={cn('my-4 rounded-[6px] border px-3 py-2 text-[0.8125rem]', 'border-failed/35 bg-failed/[0.06] text-failed')}>
           <span className="font-mono text-[0.6875rem] opacity-70">{item.code}</span>
-          <div className="mt-0.5 whitespace-pre-wrap">{formatError(Object.assign(new Error(item.message), { code: item.code }))}</div>
+          <div className="mt-0.5 whitespace-pre-wrap">{formatError({ code: item.code, message: item.message })}</div>
           {item.fatal && <div className="mt-1 text-[0.75rem] opacity-80">{t('reconnecting')}</div>}
         </div>
       )

@@ -76,10 +76,10 @@ async function normalize(file: File): Promise<{ media_type: ImageMediaType; blob
   }
 }
 
-function toBase64(blob: Blob): Promise<string> {
+function toBase64(blob: Blob, name: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
-    reader.onerror = () => reject(new LocalizedError('imageReadFailed'))
+    reader.onerror = () => reject(new LocalizedError('error.imageRead', { name }))
     reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
     reader.readAsDataURL(blob)
   })
@@ -87,16 +87,18 @@ function toBase64(blob: Blob): Promise<string> {
 
 let seq = 0
 
-export async function toAttachment(file: File): Promise<Attachment> {
-  const name = file.name
+/** `unnamed` labels an image the browser gave no file name, such as a pasted
+ *  screenshot. */
+export async function toAttachment(file: File, unnamed: string): Promise<Attachment> {
+  const name = file.name || unnamed
   let normalized: { media_type: ImageMediaType; blob: Blob }
   try {
     normalized = await normalize(file)
   } catch {
-    throw new LocalizedError(name ? 'error.imageRead' : 'imageReadFailed', { name })
+    throw new LocalizedError('error.imageRead', { name })
   }
-  const data = await toBase64(normalized.blob)
-  if (!data) throw new LocalizedError(name ? 'error.imageRead' : 'imageReadFailed', { name })
-  if (data.length > MAX_BASE64) throw new LocalizedError(name ? 'error.imageLarge' : 'error.image_too_large', { name })
-  return { id: `img-${Date.now()}-${seq++}`, media_type: normalized.media_type, data, name }
+  const data = await toBase64(normalized.blob, name)
+  if (!data) throw new LocalizedError('error.imageRead', { name })
+  if (data.length > MAX_BASE64) throw new LocalizedError('error.imageLarge', { name })
+  return { id: `img-${Date.now()}-${seq++}`, media_type: normalized.media_type, data, name: file.name }
 }

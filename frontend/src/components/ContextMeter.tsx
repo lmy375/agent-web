@@ -3,6 +3,7 @@ import { useI18n } from '@/i18n'
 import { Fragment } from 'react'
 import type { ContextUsage, TurnSummary } from '@/lib/protocol'
 import { cn, compactTokens } from '@/lib/utils'
+import { Tooltip } from './ui/tooltip'
 
 /**
  * How full the window is, as one ring the eye can read without stopping. The
@@ -36,10 +37,7 @@ export function ContextMeter({ usage, lastTurn, className }: { usage: ContextUsa
         )}
       </button>
 
-      <div
-        role="tooltip"
-        className="pointer-events-none absolute bottom-full left-0 z-10 mb-1.5 hidden w-60 rounded-lg border border-rule bg-surface p-2.5 text-[0.6875rem] leading-relaxed shadow-[0_6px_24px_-8px_#26262433] group-focus-within:block group-hover:block"
-      >
+      <Tooltip className="w-60">
         {usage && (
           <>
             <div className="flex items-baseline justify-between gap-2">
@@ -72,7 +70,7 @@ export function ContextMeter({ usage, lastTurn, className }: { usage: ContextUsa
             <span className="font-mono text-ink">${cost.toFixed(3)}</span>
           </div>
         )}
-      </div>
+      </Tooltip>
     </div>
   )
 }

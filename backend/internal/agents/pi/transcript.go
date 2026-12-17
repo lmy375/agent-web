@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/lmy375/agent-web/backend/internal/agents/harness"
 	"github.com/lmy375/agent-web/backend/internal/protocol"
 )
 
@@ -67,41 +68,20 @@ func readTranscript(threadID, path, before string, limit int) (protocol.Transcri
 	}
 	slices.Reverse(branch)
 
-	type keyed struct {
-		id    string
-		entry protocol.TranscriptEntry
-	}
-	settled := []keyed{}
+	settled := []harness.Keyed{}
 	for _, entry := range branch {
 		switch entry.Type {
 		case "message":
 			if mapped, ok := messageEntry(threadID, entry.Message, nil); ok {
-				settled = append(settled, keyed{entry.ID, mapped})
+				settled = append(settled, harness.Keyed{ID: entry.ID, Entry: mapped})
 			}
 		case "compaction":
 			// The file does not record what triggered a compaction, so a
 			// manual one reads as automatic here.
-			settled = append(settled, keyed{entry.ID,
-				protocol.ContextBoundary(threadID, protocol.CompactAuto, protocol.Ptr(entry.TokensBefore)).At(entry.Timestamp)})
+			settled = append(settled, harness.Keyed{ID: entry.ID,
+				Entry: protocol.ContextBoundary(threadID, protocol.CompactAuto, protocol.Ptr(entry.TokensBefore)).At(entry.Timestamp)})
 		}
 	}
 
-	// The whole branch is in memory, so paging back from `before` is a slice.
-	// The cursor is pi's entry id, unique by construction.
-	end := len(settled)
-	if before != "" {
-		end = slices.IndexFunc(settled, func(k keyed) bool { return k.id == before })
-		if end < 0 {
-			return empty, nil
-		}
-	}
-	start := max(end-limit, 0)
-	page := protocol.TranscriptPage{Entries: make([]protocol.TranscriptEntry, 0, end-start)}
-	for _, k := range settled[start:end] {
-		page.Entries = append(page.Entries, k.entry)
-	}
-	if start > 0 {
-		page.NextCursor = protocol.Ptr(settled[start].id)
-	}
-	return page, nil
+	return harness.PageEntries(settled, before, limit), nil
 }

@@ -124,6 +124,9 @@ export interface ModelOption {
   id: string
   label: string
   description: string | null
+  /** The harness's own default choice; the client shows its label in the
+   *  workspace language. */
+  default?: boolean
 }
 
 export interface OptionChoice {
@@ -132,12 +135,16 @@ export interface OptionChoice {
   description: string | null
 }
 
+/** Where the composer keeps a knob; `reasoning` sits beside the model picker. */
+export type OptionPlacement = 'reasoning'
+
 /** One knob a harness offers, named and valued the way that harness names and
  *  values it. Nothing here is translated or folded together. */
 export interface OptionGroup {
   id: string
   label: string
   options: OptionChoice[]
+  placement?: OptionPlacement
 }
 
 export interface SlashCommandInfo {

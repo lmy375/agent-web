@@ -1,30 +1,21 @@
 import { asDisplayError, type DisplayError } from '@/i18n/core'
 import { useI18n } from '@/i18n'
 import {
-  ArrowLeft, ArrowUp, ChevronRight, Download, File as FileIcon, Folder, FolderOpen, FolderPlus, Globe, Home,
+  ArrowUp, ChevronRight, Download, File as FileIcon, Folder, FolderOpen, FolderPlus, Globe, Home,
   LoaderCircle, RefreshCw, Trash2, Upload, X,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, ReactNode } from 'react'
 import { api } from '@/lib/api'
 import type { FileEntry } from '@/lib/protocol'
-import { baseName, cn } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { usePanel } from '@/store/panel'
 import { useWorkspace } from '@/store/workspace'
 import { ConfirmDialog } from './ConfirmDialog'
+import { FileEditor } from './FileEditor'
+import { NewFolderDialog } from './NewFolderDialog'
 import { Button } from './ui/button'
 import { Input } from './ui/field'
-
-interface Editing {
-  path: string
-  content: string
-  saved: string
-  saving: boolean
-}
-
-function joinPath(dir: string, name: string): string {
-  return dir.endsWith('/') ? dir + name : `${dir}/${name}`
-}
 
 function parentPath(path: string): string {
   const index = path.lastIndexOf('/')
@@ -42,24 +33,29 @@ export function FileBrowser({ root }: { root: string }) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [loadingDirs, setLoadingDirs] = useState<ReadonlySet<string>>(new Set())
   const [error, setError] = useState<DisplayError | null>(null)
-  const [editing, setEditing] = useState<Editing | null>(null)
-  const [opening, setOpening] = useState<string | null>(null)
+  const [editingPath, setEditingPath] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<FileEntry | null>(null)
   const [newFolderIn, setNewFolderIn] = useState<string | null>(null)
-  const [discarding, setDiscarding] = useState(false)
   const [uploadingTo, setUploadingTo] = useState<string | null>(null)
   const uploadInput = useRef<HTMLInputElement>(null)
   const uploadTarget = useRef(root)
 
+  const listDir = useCallback((dir: string): Promise<string | null> =>
+    api.files.list(dir).then(
+      (listing) => {
+        setTrees((prev) => ({ ...prev, [listing.path]: listing.entries }))
+        return listing.path
+      },
+      (problem) => {
+        setError(asDisplayError(problem, 'error.file_invalid'))
+        return null
+      },
+    ), [])
+
   const load = useCallback(async (dir: string): Promise<string | null> => {
     setLoadingDirs((prev) => new Set(prev).add(dir))
     try {
-      const listing = await api.files.list(dir)
-      setTrees((prev) => ({ ...prev, [listing.path]: listing.entries }))
-      return listing.path
-    } catch (problem) {
-      setError(asDisplayError(problem, 'error.file_invalid'))
-      return null
+      return await listDir(dir)
     } finally {
       setLoadingDirs((prev) => {
         const next = new Set(prev)
@@ -67,11 +63,11 @@ export function FileBrowser({ root }: { root: string }) {
         return next
       })
     }
-  }, [])
+  }, [listDir])
 
   useEffect(() => {
-    void load(root)
-  }, [root, load])
+    void listDir(root)
+  }, [root, listDir])
 
   async function goTo(target: string) {
     const next = target.trim()
@@ -88,14 +84,6 @@ export function FileBrowser({ root }: { root: string }) {
     setCwd(resolved)
     setDraft(resolved)
   }
-
-  const dirty = editing !== null && editing.content !== editing.saved
-  useEffect(() => {
-    if (!dirty) return
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [dirty])
 
   function expand(path: string) {
     setExpanded((prev) => new Set(prev).add(path))
@@ -120,42 +108,6 @@ export function FileBrowser({ root }: { root: string }) {
     for (const dir of expanded) {
       if (dir !== cwd) void load(dir)
     }
-  }
-
-  async function openFile(entry: FileEntry) {
-    setError(null)
-    setOpening(entry.path)
-    try {
-      const file = await api.files.read(entry.path)
-      setEditing({ path: file.path, content: file.content, saved: file.content, saving: false })
-    } catch (problem) {
-      setError(asDisplayError(problem, 'error.file_invalid'))
-    } finally {
-      setOpening(null)
-    }
-  }
-
-  async function saveFile() {
-    if (!editing || editing.saving) return
-    const { path, content } = editing
-    setError(null)
-    setEditing((current) => (current ? { ...current, saving: true } : current))
-    try {
-      const saved = await api.files.save(path, content)
-      setEditing((current) =>
-        current && current.path === saved.path
-          ? { ...current, saved: saved.content, saving: false }
-          : current,
-      )
-    } catch (problem) {
-      setError(asDisplayError(problem, 'error.file_invalid'))
-      setEditing((current) => (current ? { ...current, saving: false } : current))
-    }
-  }
-
-  function requestCloseEditor() {
-    if (dirty) setDiscarding(true)
-    else setEditing(null)
   }
 
   function chooseUpload(dir: string) {
@@ -196,11 +148,14 @@ export function FileBrowser({ root }: { root: string }) {
       setExpanded((prev) =>
         new Set([...prev].filter((path) => path !== entry.path && !path.startsWith(entry.path + '/'))),
       )
-      if (editing && (editing.path === entry.path || editing.path.startsWith(entry.path + '/'))) setEditing(null)
       await load(parentPath(entry.path))
     } catch (problem) {
       setError(asDisplayError(problem, 'error.file_invalid'))
     }
+  }
+
+  if (editingPath !== null) {
+    return <FileEditor path={editingPath} onClose={() => setEditingPath(null)} />
   }
 
   const banner = error && (
@@ -211,52 +166,6 @@ export function FileBrowser({ root }: { root: string }) {
       </button>
     </div>
   )
-
-  if (editing) {
-    return (
-      <div className="flex h-full min-h-0 flex-col">
-        <div className="flex h-10 shrink-0 items-center gap-1 border-b border-rule/70 px-2">
-          <Button size="iconSm" variant="quiet" className="hover:bg-rule/70" aria-label={t('backToFiles')} title={t('backToFiles')} onClick={requestCloseEditor}>
-            <ArrowLeft size={15} />
-          </Button>
-          <span className="min-w-0 flex-1 truncate px-1 font-mono text-[11px] text-ink-soft" title={editing.path}>
-            {baseName(editing.path)}
-          </span>
-          {dirty && <span className="shrink-0 text-[11px] text-waiting">{t('unsaved')}</span>}
-          <Button size="sm" variant="solid" disabled={!dirty || editing.saving} onClick={() => void saveFile()}>
-            {editing.saving && <LoaderCircle size={12} className="animate-spin" />}{t('save')}
-          </Button>
-        </div>
-        {banner}
-        <textarea
-          aria-label={t('fileContent')}
-          value={editing.content}
-          spellCheck={false}
-          wrap="off"
-          onChange={(event) => {
-            const content = event.target.value
-            setEditing((current) => (current ? { ...current, content } : current))
-          }}
-          onKeyDown={(event) => {
-            if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
-              event.preventDefault()
-              if (dirty) void saveFile()
-            }
-          }}
-          className="min-h-0 flex-1 resize-none overflow-auto bg-surface p-3 font-mono text-xs leading-relaxed text-ink focus-visible:outline-none"
-        />
-        {discarding && (
-          <ConfirmDialog
-            title={t('discardChanges')}
-            message={t('discardChangesMessage', { name: baseName(editing.path) })}
-            confirmLabel={t('discard')}
-            onConfirm={() => { setDiscarding(false); setEditing(null) }}
-            onClose={() => setDiscarding(false)}
-          />
-        )}
-      </div>
-    )
-  }
 
   function renderDir(dir: string, depth: number): ReactNode {
     const entries = trees[dir]
@@ -298,13 +207,12 @@ export function FileBrowser({ root }: { root: string }) {
           ) : (
             <button
               type="button"
-              onClick={() => void openFile(entry)}
+              onClick={() => setEditingPath(entry.path)}
               title={entry.path}
               className="flex min-w-0 flex-1 items-center gap-1.5 pl-[19px] text-left"
             >
               <FileIcon size={14} className="shrink-0 text-ink-faint" />
               <span className="truncate">{entry.name}</span>
-              {opening === entry.path && <LoaderCircle size={11} className="shrink-0 animate-spin text-ink-faint" />}
             </button>
           )}
           <div className="flex shrink-0 items-center opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
@@ -417,67 +325,6 @@ export function FileBrowser({ root }: { root: string }) {
           onClose={() => setDeleting(null)}
         />
       )}
-    </div>
-  )
-}
-
-function NewFolderDialog({ dir, onClose, onCreated }: { dir: string; onClose: () => void; onCreated: (dir: string) => void }) {
-  const { t, formatError } = useI18n()
-  const [name, setName] = useState('')
-  const [problem, setProblem] = useState<DisplayError | null>(null)
-  const [busy, setBusy] = useState(false)
-  const trimmed = name.trim()
-  const valid = trimmed !== '' && trimmed !== '.' && trimmed !== '..' && !/[/\\]/.test(trimmed)
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onClose])
-
-  async function create() {
-    if (!valid || busy) return
-    setBusy(true)
-    setProblem(null)
-    try {
-      await api.files.mkdir(joinPath(dir, trimmed))
-      onCreated(dir)
-    } catch (error) {
-      setProblem(asDisplayError(error, 'error.file_invalid'))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div className="fixed inset-0 z-30 flex items-start justify-center bg-ink/25 p-6 pt-[16vh]" onClick={onClose}>
-      <div
-        role="dialog" aria-modal="true" aria-label={t('newFolder')}
-        className="w-full max-w-sm rounded-2xl border border-rule bg-paper p-5 shadow-lg"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <h2 className="text-[0.9375rem] font-medium">{t('newFolder')}</h2>
-        <p className="mt-1 truncate font-mono text-[11px] text-ink-faint" title={dir}>{dir}</p>
-        <Input
-          autoFocus
-          aria-label={t('newFolderName')}
-          placeholder={t('newFolderPlaceholder')}
-          value={name}
-          spellCheck={false}
-          onChange={(event) => setName(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') void create()
-          }}
-          className="mt-3"
-        />
-        {problem && <p className="mt-2 break-words text-xs text-failed">{formatError(problem)}</p>}
-        <div className="mt-5 flex justify-end gap-2">
-          <Button variant="quiet" onClick={onClose}>{t('cancel')}</Button>
-          <Button variant="solid" disabled={!valid || busy} onClick={() => void create()}>{t('create')}</Button>
-        </div>
-      </div>
     </div>
   )
 }

@@ -40,28 +40,23 @@ type Options struct {
 	IdleTimeout time.Duration
 }
 
-// thread is one conversation inside the shared app-server.
+// thread is one conversation inside the shared app-server. The shared fields
+// live in harness.Thread; Mu guards them and everything below.
 type thread struct {
-	mu     sync.Mutex
-	state  protocol.ThreadRunState
-	turn   string // client_message_id of the running turn
-	turnID string
-	// turnStarted is when this turn was claimed; zero means none is running,
-	// which is what liveState reports a running turn from.
-	turnStarted  time.Time
-	interrupted  bool
-	pending      map[string]*approval
-	contextUsage *protocol.ContextUsage
+	harness.Thread
+	// turnID is the server's id for the running turn, which turn/steer and
+	// turn/interrupt name it by.
+	turnID  string
+	pending map[string]*approval
 	// lastUsage is the most recent per-turn accounting; Codex reports it as a
 	// notification rather than with turn/completed, so it is kept here.
 	lastUsage *protocol.Usage
-	lastTurn  *protocol.TurnSummary
 	// tools maps a Codex item id to the tool_use id the client already saw.
 	tools map[string]bool
 }
 
 func newThread() *thread {
-	return &thread{state: protocol.StateIdle, pending: map[string]*approval{}, tools: map[string]bool{}}
+	return &thread{Thread: harness.NewThread(), pending: map[string]*approval{}, tools: map[string]bool{}}
 }
 
 // approval is one unanswered server request, with the JSON-RPC id to answer on.
@@ -144,6 +139,7 @@ func (b *Backend) onServerExit(err error) {
 	b.mu.Lock()
 	threads := b.threads
 	b.threads = map[string]*thread{}
+	b.byNative = map[string]string{}
 	b.mu.Unlock()
 
 	message := "the codex app-server exited"
@@ -151,9 +147,9 @@ func (b *Backend) onServerExit(err error) {
 		message = err.Error()
 	}
 	for id, t := range threads {
-		t.mu.Lock()
-		running := t.turn != ""
-		t.mu.Unlock()
+		t.Mu.Lock()
+		running := t.Turn != ""
+		t.Mu.Unlock()
 		if running {
 			b.deps.Publish(protocol.StreamError(id, protocol.ErrHarnessExited, message, true))
 		}
@@ -199,7 +195,7 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 	}
 	info.Models = modelOptions(models.Data)
 	if efforts := effortChoices(models.Data); len(efforts) > 0 {
-		info.Groups = append(info.Groups, protocol.OptionGroup{ID: "effort", Label: "effort", Options: efforts})
+		info.Groups = append(info.Groups, protocol.OptionGroup{ID: "effort", Label: "effort", Options: efforts, Placement: protocol.PlacementReasoning})
 	}
 	if len(models.Data) > 0 {
 		info.Defaults.Model = &info.Models[0].ID
@@ -221,9 +217,7 @@ func (b *Backend) thread(threadID string) (*thread, bool) {
 
 func (b *Backend) RunState(threadID string) protocol.ThreadRunState {
 	if t, ok := b.thread(threadID); ok {
-		t.mu.Lock()
-		defer t.mu.Unlock()
-		return t.state
+		return t.RunState()
 	}
 	return protocol.StateIdle
 }
@@ -233,32 +227,17 @@ func (b *Backend) LiveState(threadID string) chat.LiveState {
 	if !ok {
 		return chat.LiveState{}
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	t.Mu.Lock()
+	defer t.Mu.Unlock()
 	pending := make([]protocol.InteractionRequest, 0, len(t.pending))
 	for _, a := range t.pending {
 		pending = append(pending, a.request)
 	}
-	var current *protocol.RunningTurn
-	if !t.turnStarted.IsZero() {
-		current = &protocol.RunningTurn{ClientMessageID: t.turn, StartedAt: t.turnStarted, Usage: t.lastUsage}
-	}
-	return chat.LiveState{
-		Pending: pending, ContextUsage: t.contextUsage,
-		CurrentTurn: current, LastTurn: t.lastTurn,
-	}
+	return t.Live(pending, t.lastUsage)
 }
 
 func (b *Backend) setState(threadID string, state protocol.ThreadRunState) {
-	t, ok := b.thread(threadID)
-	if !ok {
-		return
-	}
-	t.mu.Lock()
-	changed := t.state != state
-	t.state = state
-	t.mu.Unlock()
-	if changed {
+	if t, ok := b.thread(threadID); ok && t.SetState(state) {
 		b.deps.StateChanged(threadID)
 	}
 }
@@ -270,9 +249,9 @@ func (b *Backend) setState(threadID string, state protocol.ThreadRunState) {
 // Codex has a conversation at all.
 func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protocol.ClientCommand) error {
 	if t, ok := b.thread(rec.ThreadID); ok {
-		t.mu.Lock()
-		busy := t.turn != ""
-		t.mu.Unlock()
+		t.Mu.Lock()
+		busy := t.Turn != ""
+		t.Mu.Unlock()
 		if busy {
 			return protocol.Errorf(protocol.CodeThreadBusy, "a turn is already running")
 		}
@@ -287,10 +266,10 @@ func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 	}
 
 	t, _ := b.thread(rec.ThreadID)
-	t.mu.Lock()
-	t.turn, t.interrupted = cmd.ClientMessageID, false
-	t.turnStarted = time.Now().UTC()
-	t.mu.Unlock()
+	t.Mu.Lock()
+	t.Turn, t.Interrupted = cmd.ClientMessageID, false
+	t.TurnStarted = time.Now().UTC()
+	t.Mu.Unlock()
 
 	params := map[string]any{
 		"threadId":            nativeID,
@@ -307,9 +286,9 @@ func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 	}
 
 	if err := server.call(ctx, "turn/start", params, nil); err != nil {
-		t.mu.Lock()
-		t.turn, t.turnStarted = "", time.Time{}
-		t.mu.Unlock()
+		t.Mu.Lock()
+		t.Turn, t.TurnStarted = "", time.Time{}
+		t.Mu.Unlock()
 		return protocol.Errorf(protocol.CodeAgentUnavailable, "turn/start failed: %v", err)
 	}
 	b.setState(rec.ThreadID, protocol.StateRunning)
@@ -391,12 +370,12 @@ func (b *Backend) Interrupt(ctx context.Context, threadID string) error {
 		return err
 	}
 	t, _ := b.thread(threadID)
-	t.mu.Lock()
-	running, turnID := t.turn != "", t.turnID
+	t.Mu.Lock()
+	running, turnID := t.Turn != "", t.turnID
 	if running {
-		t.interrupted = true
+		t.Interrupted = true
 	}
-	t.mu.Unlock()
+	t.Mu.Unlock()
 	if !running {
 		return nil
 	}
@@ -419,9 +398,9 @@ func (b *Backend) Steer(ctx context.Context, threadID, text string) error {
 	if server == nil || !open {
 		return protocol.Errorf(protocol.CodeNoRunningTurn, "there is no running turn to steer")
 	}
-	t.mu.Lock()
+	t.Mu.Lock()
 	turnID := t.turnID
-	t.mu.Unlock()
+	t.Mu.Unlock()
 	// The server requires the turn being steered as a precondition, so a steer
 	// aimed at a turn that has already ended is refused rather than applied to
 	// whatever is running now.
@@ -444,11 +423,11 @@ func (b *Backend) Respond(_ context.Context, threadID, requestID string, decisio
 	if !ok {
 		return protocol.Errorf(protocol.CodeInteractionNotPending, "no pending interaction %s", requestID)
 	}
-	t.mu.Lock()
+	t.Mu.Lock()
 	a, found := t.pending[requestID]
 	delete(t.pending, requestID)
-	running := t.turn != ""
-	t.mu.Unlock()
+	running := t.Turn != ""
+	t.Mu.Unlock()
 	if !found {
 		return protocol.Errorf(protocol.CodeInteractionNotPending, "no pending interaction %s", requestID)
 	}

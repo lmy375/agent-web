@@ -30,20 +30,15 @@ type Options struct {
 	IdleTimeout time.Duration
 }
 
+// thread is one conversation inside the shared server. The shared fields live
+// in harness.Thread; Mu guards them and everything below.
 type thread struct {
-	mu          sync.Mutex
-	state       protocol.ThreadRunState
-	turn        string
-	interrupted bool
-	// turnStarted is when this turn was claimed; zero means none is running.
-	turnStarted time.Time
+	harness.Thread
 	// turnUsage is each assistant message's accounting keyed by message id.
 	// OpenCode reports a message repeatedly as it settles, and the prompt call
 	// returns the same one again, so an id is overwritten rather than added.
-	turnUsage    map[string]protocol.Usage
-	pending      map[string]protocol.InteractionRequest
-	contextUsage *protocol.ContextUsage
-	lastTurn     *protocol.TurnSummary
+	turnUsage map[string]protocol.Usage
+	pending   map[string]protocol.InteractionRequest
 	// parts remembers each streamed part's type, so a delta can be routed
 	// without re-reading the message.
 	parts map[string]string
@@ -60,7 +55,8 @@ type thread struct {
 
 func newThread() *thread {
 	return &thread{
-		state: protocol.StateIdle, pending: map[string]protocol.InteractionRequest{},
+		Thread:    harness.NewThread(),
+		pending:   map[string]protocol.InteractionRequest{},
 		turnUsage: map[string]protocol.Usage{},
 		parts:     map[string]string{}, assembling: map[string][]part{},
 		blocks: map[string]map[string]int{}, tools: map[string]bool{},
@@ -106,13 +102,38 @@ func (b *Backend) Capabilities() protocol.AgentCapabilities { return capabilitie
 
 func (b *Backend) ensureServer(ctx context.Context) (*serverProcess, error) {
 	return b.server.Get(ctx, func(ctx context.Context) (*serverProcess, error) {
-		server, err := spawn(ctx, b.opts.Bin, harness.DefaultCwd(b.opts.DefaultCwd))
+		server, err := spawn(ctx, b.opts.Bin, harness.DefaultCwd(b.opts.DefaultCwd), b.onServerExit)
 		if err != nil {
 			return nil, protocol.Errorf(protocol.CodeAgentUnavailable, "%v", err)
 		}
 		go server.subscribe(b.onEvent)
 		return server, nil
 	})
+}
+
+// onServerExit forgets every live thread: the server dying takes all of them
+// with it, and each session is reopened by its next prompt.
+func (b *Backend) onServerExit(err error) {
+	b.server.Clear()
+	b.mu.Lock()
+	threads := b.threads
+	b.threads = map[string]*thread{}
+	b.bySession = map[string]string{}
+	b.mu.Unlock()
+
+	message := "the opencode server exited"
+	if err != nil {
+		message = err.Error()
+	}
+	for id, t := range threads {
+		t.Mu.Lock()
+		running := t.Turn != ""
+		t.Mu.Unlock()
+		if running {
+			b.deps.Publish(protocol.StreamError(id, protocol.ErrHarnessExited, message, true))
+		}
+		b.deps.StateChanged(id)
+	}
 }
 
 // --- runtime probe ---
@@ -164,7 +185,8 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 		info.UnavailableReason = protocol.Ptr("no OpenCode provider is configured; run `opencode auth login`")
 		return info
 	}
-	sortModels(info.Models)
+	// Provider-then-model order keeps the picker stable across restarts.
+	slices.SortFunc(info.Models, func(a, b protocol.ModelOption) int { return strings.Compare(a.ID, b.ID) })
 	// The owner's configured default for the first provider, when there is one.
 	for providerID, modelID := range providers.Default {
 		info.Defaults.Model = protocol.Ptr(providerID + "/" + modelID)
@@ -236,9 +258,7 @@ func (b *Backend) thread(threadID string) (*thread, bool) {
 
 func (b *Backend) RunState(threadID string) protocol.ThreadRunState {
 	if t, ok := b.thread(threadID); ok {
-		t.mu.Lock()
-		defer t.mu.Unlock()
-		return t.state
+		return t.RunState()
 	}
 	return protocol.StateIdle
 }
@@ -248,33 +268,22 @@ func (b *Backend) LiveState(threadID string) chat.LiveState {
 	if !ok {
 		return chat.LiveState{}
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	t.Mu.Lock()
+	defer t.Mu.Unlock()
 	pending := make([]protocol.InteractionRequest, 0, len(t.pending))
 	for _, r := range t.pending {
 		pending = append(pending, r)
 	}
-	var current *protocol.RunningTurn
-	if !t.turnStarted.IsZero() {
+	var usage *protocol.Usage
+	if !t.TurnStarted.IsZero() {
 		spent := t.spent()
-		current = &protocol.RunningTurn{ClientMessageID: t.turn, StartedAt: t.turnStarted, Usage: &spent}
+		usage = &spent
 	}
-	return chat.LiveState{
-		Pending: pending, ContextUsage: t.contextUsage,
-		CurrentTurn: current, LastTurn: t.lastTurn,
-	}
+	return t.Live(pending, usage)
 }
 
 func (b *Backend) setState(threadID string, state protocol.ThreadRunState) {
-	t, ok := b.thread(threadID)
-	if !ok {
-		return
-	}
-	t.mu.Lock()
-	changed := t.state != state
-	t.state = state
-	t.mu.Unlock()
-	if changed {
+	if t, ok := b.thread(threadID); ok && t.SetState(state) {
 		b.deps.StateChanged(threadID)
 	}
 }
@@ -283,9 +292,9 @@ func (b *Backend) setState(threadID string, state protocol.ThreadRunState) {
 
 func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protocol.ClientCommand) error {
 	if t, ok := b.thread(rec.ThreadID); ok {
-		t.mu.Lock()
-		busy := t.turn != ""
-		t.mu.Unlock()
+		t.Mu.Lock()
+		busy := t.Turn != ""
+		t.Mu.Unlock()
 		if busy {
 			return protocol.Errorf(protocol.CodeThreadBusy, "a turn is already running")
 		}
@@ -314,12 +323,12 @@ func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 	}
 
 	t, _ := b.thread(rec.ThreadID)
-	t.mu.Lock()
-	t.turn, t.interrupted = cmd.ClientMessageID, false
-	t.turnStarted = time.Now().UTC()
+	t.Mu.Lock()
+	t.Turn, t.Interrupted = cmd.ClientMessageID, false
+	t.TurnStarted = time.Now().UTC()
 	t.turnUsage = map[string]protocol.Usage{}
-	started := t.turnStarted
-	t.mu.Unlock()
+	started := t.TurnStarted
+	t.Mu.Unlock()
 
 	b.deps.Publish(protocol.TurnStarted(rec.ThreadID, cmd.ClientMessageID, started))
 	id := cmd.ClientMessageID
@@ -347,10 +356,10 @@ func (b *Backend) runTurn(server *serverProcess, rec chat.ThreadRecord, sessionI
 	if !ok {
 		return
 	}
-	t.mu.Lock()
-	clientMessageID, interrupted := t.turn, t.interrupted
-	t.turn, t.interrupted = "", false
-	t.mu.Unlock()
+	t.Mu.Lock()
+	clientMessageID, interrupted := t.Turn, t.Interrupted
+	t.Turn, t.Interrupted = "", false
+	t.Mu.Unlock()
 
 	status := protocol.TurnCompleted
 	switch {
@@ -373,17 +382,17 @@ func (b *Backend) runTurn(server *serverProcess, rec chat.ThreadRecord, sessionI
 		cost := response.Info.Cost
 		summary.CostUSD = &cost
 	}
-	t.mu.Lock()
+	t.Mu.Lock()
 	// The settled message also arrives over the event stream, so it is folded
 	// in by id: whichever of the two is second changes nothing.
 	if spent := response.Info.usage(); spent != nil {
 		t.turnUsage[response.Info.ID] = *spent
 	}
 	total := t.spent()
-	summary.Usage, summary.StartedAt, summary.FinishedAt = &total, t.turnStarted, time.Now().UTC()
-	t.lastTurn = &summary
-	t.turnStarted = time.Time{}
-	t.mu.Unlock()
+	summary.Usage, summary.StartedAt, summary.FinishedAt = &total, t.TurnStarted, time.Now().UTC()
+	t.LastTurn = &summary
+	t.TurnStarted = time.Time{}
+	t.Mu.Unlock()
 
 	b.deps.Publish(protocol.TurnFinished(rec.ThreadID, clientMessageID, summary))
 	b.setState(rec.ThreadID, protocol.StateIdle)
@@ -441,12 +450,12 @@ func (b *Backend) Interrupt(ctx context.Context, threadID string) error {
 		return nil
 	}
 	t, _ := b.thread(threadID)
-	t.mu.Lock()
-	running := t.turn != ""
+	t.Mu.Lock()
+	running := t.Turn != ""
 	if running {
-		t.interrupted = true
+		t.Interrupted = true
 	}
-	t.mu.Unlock()
+	t.Mu.Unlock()
 	if !running {
 		return nil
 	}
@@ -461,11 +470,11 @@ func (b *Backend) Respond(ctx context.Context, threadID, requestID string, decis
 	if !ok {
 		return protocol.Errorf(protocol.CodeInteractionNotPending, "no pending interaction %s", requestID)
 	}
-	t.mu.Lock()
+	t.Mu.Lock()
 	request, found := t.pending[requestID]
 	delete(t.pending, requestID)
-	running := t.turn != ""
-	t.mu.Unlock()
+	running := t.Turn != ""
+	t.Mu.Unlock()
 	if !found {
 		return protocol.Errorf(protocol.CodeInteractionNotPending, "no pending interaction %s", requestID)
 	}
@@ -601,10 +610,4 @@ func (b *Backend) live(threadID string) (*serverProcess, string, string, bool) {
 func nativeID(requestID string) string {
 	_, native, _ := strings.Cut(requestID, ":")
 	return native
-}
-
-// sortModels keeps provider-then-model order, so the picker is stable across
-// restarts.
-func sortModels(models []protocol.ModelOption) {
-	slices.SortFunc(models, func(a, b protocol.ModelOption) int { return strings.Compare(a.ID, b.ID) })
 }
