@@ -137,8 +137,11 @@ func (r AgentRuntimeInfo) CheckOptions(o ThreadOptions) error {
 // AgentDescriptor is what the client renders controls from. A hard-coded kind
 // check in the client is a defect.
 type AgentDescriptor struct {
-	Kind         AgentKind         `json:"kind"`
-	Label        string            `json:"label"`
-	Capabilities AgentCapabilities `json:"capabilities"`
-	Runtime      AgentRuntimeInfo  `json:"runtime"`
+	Kind  AgentKind `json:"kind"`
+	Label string    `json:"label"`
+	// InstallCommand is the shell command that installs this harness's CLI on
+	// the server's machine, offered as a one-click action in the panel terminal.
+	InstallCommand string            `json:"install_command"`
+	Capabilities   AgentCapabilities `json:"capabilities"`
+	Runtime        AgentRuntimeInfo  `json:"runtime"`
 }

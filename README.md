@@ -247,7 +247,7 @@ way (VPN, SSH tunnel, authenticating reverse proxy).
 | POST | `/api/auth/login` / `logout` | Public. Sets or clears the auth cookie |
 | GET | `/api/config` | Default working directory and home directory |
 | GET / PUT | `/api/settings` | Interface language and the workspace system prompt |
-| GET | `/api/agents` | One descriptor per agent: capabilities, models, commands, defaults, why it is unavailable |
+| GET | `/api/agents` | One descriptor per agent: capabilities, models, commands, defaults, its install command, why it is unavailable |
 | GET | `/api/fs/dirs` | Sub-directories of `?path=`, for the work-directory picker |
 | GET | `/api/files/tree` | One directory of the file browser at `?path=` |
 | GET / PUT | `/api/files/content` | Read or save a UTF-8 text file under the edit size cap |

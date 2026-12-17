@@ -31,6 +31,7 @@ type fakeBackend struct {
 
 func (f *fakeBackend) Kind() protocol.AgentKind                 { return f.kind }
 func (f *fakeBackend) Label() string                            { return string(f.kind) }
+func (f *fakeBackend) InstallCommand() string                   { return "npm i -g " + string(f.kind) }
 func (f *fakeBackend) Capabilities() protocol.AgentCapabilities { return f.caps }
 
 func (f *fakeBackend) RuntimeInfo(context.Context) protocol.AgentRuntimeInfo {

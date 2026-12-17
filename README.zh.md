@@ -201,7 +201,7 @@ httpOnly、SameSite=Lax 的 Cookie 中，它同时用于 REST 调用和 SSE 事�
 | POST | `/api/auth/login` / `logout` | 公开。设置或清除登录 Cookie |
 | GET | `/api/config` | 默认工作目录和主目录 |
 | GET / PUT | `/api/settings` | 界面语言和工作区系统提示词 |
-| GET | `/api/agents` | 每个智能体一份描述符：能力、模型、命令、默认值、不可用的原因 |
+| GET | `/api/agents` | 每个智能体一份描述符：能力、模型、命令、默认值、安装命令、不可用的原因 |
 | GET | `/api/fs/dirs` | `?path=` 下的子目录，供工作目录选择器使用 |
 | GET | `/api/files/tree` | `?path=` 对应的文件浏览器某一级目录 |
 | GET / PUT | `/api/files/content` | 读取或保存编辑大小上限内的 UTF-8 文本文件 |

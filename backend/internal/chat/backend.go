@@ -36,6 +36,10 @@ type Backend interface {
 	// Label is the human name of the harness, for a client that has no i18n
 	// entry for a kind it has never seen.
 	Label() string
+	// InstallCommand is the shell command that installs the harness CLI on the
+	// server's machine, run from the panel's terminal when the owner asks for
+	// it. Empty when the harness ships in no installable form.
+	InstallCommand() string
 	// Capabilities is a constant; the service enforces it before a command
 	// reaches this backend.
 	Capabilities() protocol.AgentCapabilities

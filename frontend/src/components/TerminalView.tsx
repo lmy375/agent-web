@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '@/i18n'
 import { cn, homeRelative } from '@/lib/utils'
 import { useWorkspace } from '@/store/workspace'
+import { usePanel } from '@/store/panel'
 import { Button } from './ui/button'
 
 type Status = 'connecting' | 'running' | 'exited' | 'disconnected'
@@ -36,7 +37,11 @@ function parseFrame(raw: string): ServerFrame | null {
 export function TerminalView({ root, active }: { root: string; active: boolean }) {
   const { t } = useI18n()
   const home = useWorkspace((s) => s.config?.home_dir ?? null)
+  const pendingCommand = usePanel((s) => s.terminalCommand)
+  const consumeTerminalCommand = usePanel((s) => s.consumeTerminalCommand)
   const host = useRef<HTMLDivElement>(null)
+  const sentCommandSeq = useRef(0)
+  const restartedCommandSeq = useRef(0)
   const terminalRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
   const socketRef = useRef<WebSocket | null>(null)
@@ -156,6 +161,26 @@ export function TerminalView({ root, active }: { root: string; active: boolean }
       ws.close()
     }
   }, [root, generation])
+
+  // A command queued by another control (the install button) waits until the
+  // shell is actually up, so it lands after the prompt rather than in a closed
+  // socket. React StrictMode runs effects twice, hence the per-seq guard.
+  useEffect(() => {
+    if (!pendingCommand || sentCommandSeq.current === pendingCommand.seq) return
+    if (status === 'exited' || status === 'disconnected') {
+      if (restartedCommandSeq.current === pendingCommand.seq) return
+      restartedCommandSeq.current = pendingCommand.seq
+      terminalRef.current?.reset()
+      setGeneration((value) => value + 1)
+      return
+    }
+    if (status !== 'running') return
+    const ws = socketRef.current
+    if (ws?.readyState !== WebSocket.OPEN) return
+    ws.send(JSON.stringify({ type: 'input', data: `${pendingCommand.command}\r` }))
+    sentCommandSeq.current = pendingCommand.seq
+    consumeTerminalCommand(pendingCommand.seq)
+  }, [pendingCommand, status, consumeTerminalCommand])
 
   useEffect(() => {
     activeRef.current = active

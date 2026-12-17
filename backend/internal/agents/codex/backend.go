@@ -104,6 +104,7 @@ func New(opts Options, deps chat.Deps) *Backend {
 
 func (b *Backend) Kind() protocol.AgentKind                 { return protocol.KindCodex }
 func (b *Backend) Label() string                            { return "Codex" }
+func (b *Backend) InstallCommand() string                   { return "npm i -g @openai/codex" }
 func (b *Backend) Capabilities() protocol.AgentCapabilities { return capabilities }
 
 // --- the shared server ---

@@ -32,6 +32,10 @@ interface PanelState {
   width: number
   browserUrl: string
   browserSeq: number
+  /** A shell command waiting for the panel terminal to take it, tagged with a
+   *  monotonic seq so the same command can be asked for twice. */
+  terminalCommand: { command: string; seq: number } | null
+  terminalSeq: number
   setOpen: (open: boolean) => void
   toggle: () => void
   setTab: (tab: PanelTab) => void
@@ -39,6 +43,8 @@ interface PanelState {
   commitWidth: (width: number) => void
   setBrowserUrl: (value: string) => void
   openBrowser: (value: string) => void
+  runInTerminal: (command: string) => void
+  consumeTerminalCommand: (seq: number) => void
 }
 
 export const usePanel = create<PanelState>((set, get) => ({
@@ -47,10 +53,12 @@ export const usePanel = create<PanelState>((set, get) => ({
   width: storedWidth(),
   browserUrl: storage.get(keys.browserUrl) ?? '',
   browserSeq: 0,
+  terminalCommand: null,
+  terminalSeq: 0,
 
   setOpen(open) {
     storage.set(keys.open, String(open))
-    set({ open })
+    set(open ? { open } : { open, terminalCommand: null })
   },
   toggle() {
     get().setOpen(!get().open)
@@ -74,5 +82,16 @@ export const usePanel = create<PanelState>((set, get) => ({
   openBrowser(value) {
     storage.set(keys.browserUrl, value)
     set((state) => ({ browserUrl: value, browserSeq: state.browserSeq + 1, tab: 'browser' }))
+  },
+  runInTerminal(command) {
+    storage.set(keys.open, 'true')
+    storage.set(keys.tab, 'terminal')
+    set((state) => {
+      const seq = state.terminalSeq + 1
+      return { open: true, tab: 'terminal', terminalSeq: seq, terminalCommand: { command, seq } }
+    })
+  },
+  consumeTerminalCommand(seq) {
+    set((state) => (state.terminalCommand?.seq === seq ? { terminalCommand: null } : state))
   },
 }))

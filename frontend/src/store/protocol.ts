@@ -154,6 +154,9 @@ export interface AgentRuntimeInfo {
 export interface AgentDescriptor {
   kind: AgentKind
   label: string
+  /** Shell command that installs this harness's CLI on the server's machine,
+   *  run in the panel terminal from the install button. */
+  install_command: string
   capabilities: AgentCapabilities
   runtime: AgentRuntimeInfo
 }

@@ -1,9 +1,10 @@
 import { LocalizedError, type DisplayError } from '@/i18n/core'
 import { useI18n } from '@/i18n'
-import { ArrowLeft, LogOut } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { ArrowLeft, Download, LogOut, RefreshCw } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useWorkspace } from '@/store/workspace'
+import { usePanel } from '@/store/panel'
 import type { AgentDescriptor, SystemPromptMode, WorkspaceSettings } from '@/store/protocol'
 import { AgentMark } from './AgentMark'
 import { PanelToggle } from './PanelToggle'
@@ -32,7 +33,8 @@ export function Settings({ sidebarOpen }: { sidebarOpen: boolean }) {
  *  beside it waits for the same button rather than applying under the typing. */
 function SettingsPage({ settings, sidebarOpen }: { settings: WorkspaceSettings; sidebarOpen: boolean }) {
   const { t, locale, formatError } = useI18n()
-  const { agents, auth, saveSettings, signOut } = useWorkspace()
+  const { agents, auth, saveSettings, signOut, refreshAgents } = useWorkspace()
+  const runInTerminal = usePanel((s) => s.runInTerminal)
   const navigate = useNavigate()
   /** Where the page was opened from, so leaving it returns the thread that was
    *  on screen rather than the start page. */
@@ -43,6 +45,8 @@ function SettingsPage({ settings, sidebarOpen }: { settings: WorkspaceSettings; 
 
   const size = new TextEncoder().encode(draft.system_prompt.text).length
   const tooLong = size > maxSystemPromptBytes
+
+  useEffect(() => { void refreshAgents() }, [refreshAgents])
 
   async function save() {
     setBusy(true)
@@ -123,20 +127,38 @@ function SettingsPage({ settings, sidebarOpen }: { settings: WorkspaceSettings; 
           </Row>
 
           <Row title={t('agentsOnThisMachine')}>
+            <div className="mb-2 flex justify-end">
+              <Button size="sm" variant="quiet" onClick={() => void refreshAgents()}>
+                <RefreshCw size={13} strokeWidth={1.6} />
+                {t('refreshAgents')}
+              </Button>
+            </div>
             <div className="grid gap-1.5">
               {agents.map((agent) => (
                 <div
                   key={agent.kind}
-                  className={cn('flex items-center gap-2.5 rounded-[5px] border border-rule bg-paper px-2.5 py-2', agent.runtime.unavailable_reason && 'opacity-55')}
+                  className="flex items-center gap-2.5 rounded-[5px] border border-rule bg-paper px-2.5 py-2"
                 >
-                  <AgentMark kind={agent.kind} label={agent.label} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-[0.8125rem] font-medium">{agent.label}</span>
-                    <span className="block truncate text-xs text-ink-soft">{agent.runtime.unavailable_reason ?? t('ready')}</span>
+                  <span className={cn('flex min-w-0 flex-1 items-center gap-2.5', agent.runtime.unavailable_reason && 'opacity-55')}>
+                    <AgentMark kind={agent.kind} label={agent.label} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[0.8125rem] font-medium">{agent.label}</span>
+                      <span className="block truncate text-xs text-ink-soft">{agent.runtime.unavailable_reason ?? t('ready')}</span>
+                    </span>
+                    <span className="shrink-0 rounded-[4px] bg-sunken px-1.5 py-0.5 text-xs text-ink-soft">
+                      {t(promptBehaviour(agent, draft.system_prompt.mode))}
+                    </span>
                   </span>
-                  <span className="shrink-0 rounded-[4px] bg-sunken px-1.5 py-0.5 text-xs text-ink-soft">
-                    {t(promptBehaviour(agent, draft.system_prompt.mode))}
-                  </span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!agent.install_command}
+                    title={agent.install_command ? `${t('installAgent', { agent: agent.label })} · ${agent.install_command}` : undefined}
+                    onClick={() => runInTerminal(agent.install_command)}
+                  >
+                    <Download size={13} strokeWidth={1.6} />
+                    {t('install')}
+                  </Button>
                 </div>
               ))}
               {!agents.length && <div className="text-xs text-ink-soft">{t('noAgents')}</div>}

@@ -128,10 +128,11 @@ func (s *Service) DescribeAgents(ctx context.Context) []protocol.AgentDescriptor
 		go func() {
 			defer wg.Done()
 			out[i] = protocol.AgentDescriptor{
-				Kind:         b.Kind(),
-				Label:        b.Label(),
-				Capabilities: b.Capabilities(),
-				Runtime:      b.RuntimeInfo(ctx),
+				Kind:           b.Kind(),
+				Label:          b.Label(),
+				InstallCommand: b.InstallCommand(),
+				Capabilities:   b.Capabilities(),
+				Runtime:        b.RuntimeInfo(ctx),
 			}
 		}()
 	}

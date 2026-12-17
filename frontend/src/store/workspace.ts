@@ -28,6 +28,7 @@ interface WorkspaceState {
   load: () => Promise<void>
   loadMore: () => Promise<void>
   watchDirectory: () => () => void
+  refreshAgents: () => Promise<void>
   saveSettings: (settings: WorkspaceSettings) => Promise<void>
   create: (kind: AgentKind, cwd: string, options?: Partial<ThreadOptions>) => Promise<ThreadSummary>
   rename: (id: string, title: string) => Promise<void>
@@ -93,6 +94,14 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       const [config, agents, list, settings] = await Promise.all([api.config(), api.agents(), api.threads(), api.settings()])
       set({ config, agents, settings, threads: sorted(list.threads), nextCursor: list.next_cursor, error: null })
       applyLocale(settings)
+    } catch (error) {
+      set({ error: error instanceof Error ? error : new LocalizedError('error.unreachable') })
+    }
+  },
+
+  async refreshAgents() {
+    try {
+      set({ agents: await api.agents() })
     } catch (error) {
       set({ error: error instanceof Error ? error : new LocalizedError('error.unreachable') })
     }

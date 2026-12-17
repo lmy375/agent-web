@@ -100,6 +100,7 @@ func New(opts Options, deps chat.Deps) *Backend {
 
 func (b *Backend) Kind() protocol.AgentKind                 { return protocol.KindOpenCode }
 func (b *Backend) Label() string                            { return "OpenCode" }
+func (b *Backend) InstallCommand() string                   { return "npm i -g opencode-ai" }
 func (b *Backend) Capabilities() protocol.AgentCapabilities { return capabilities }
 
 // --- the shared server ---
