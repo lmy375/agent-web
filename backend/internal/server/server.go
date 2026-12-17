@@ -96,8 +96,9 @@ func (s *Server) guard(next http.Handler) http.Handler {
 
 // static serves the built frontend, falling back to index.html so the client
 // router owns every non-/api path. It stays public: the login page loads from it.
-// An explicit StaticDir wins (dev.sh points at frontend/dist); otherwise the
-// copy embedded in the binary is served, so `go run ...@latest` needs no build.
+// An explicit StaticDir wins; otherwise the repo's built copy on disk if
+// present; otherwise the copy embedded in the binary, so `go run ...@latest`
+// needs no build.
 func (s *Server) static() http.Handler {
 	if s.cfg.StaticDir != "" {
 		return spaHandler(os.DirFS(s.cfg.StaticDir))

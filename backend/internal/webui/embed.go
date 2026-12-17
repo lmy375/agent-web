@@ -8,7 +8,8 @@ import (
 	"io/fs"
 )
 
-// dist is refreshed by scripts/sync-dist.sh after `pnpm build` in frontend/.
+// dist is written in place by `pnpm build` in frontend/ and committed, so any
+// commit on the default branch always compiles and serves a UI.
 //
 //go:embed all:dist
 var embedded embed.FS

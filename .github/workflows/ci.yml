@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - run: go vet ./...
+      - run: go test ./...
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+        working-directory: frontend
+
+      - run: pnpm build
+        working-directory: frontend
+
+      # pnpm build writes straight into the Go embed directory; a diff means
+      # the committed copy is stale and `go run ...@latest` would serve old UI.
+      - name: Check embedded frontend is up to date
+        run: |
+          if ! git diff --exit-code -- backend/internal/webui/dist; then
+            echo '::error::backend/internal/webui/dist is stale; run `pnpm build` in frontend/ and commit the result'
+            exit 1
+          fi

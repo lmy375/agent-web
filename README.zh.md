@@ -79,8 +79,9 @@ Pi 同样每个会话一个子进程，每条命令按发送时的 id 得到应�
 ./dev.sh
 ```
 
-打开 http://localhost:5173。脚本首次运行时会安装前端依赖，使用 Vite 自带的模块替换运行前端，
-并在任何 Go 文件变化时重新编译、重启后端——编译失败时正在运行的服务器会保持运行，并打印编译器输出。
+打开 http://localhost:5173。脚本首次运行时会安装前端依赖，在前端源码比上次构建更新时把前端构建到
+`backend/internal/webui/dist`，使用 Vite 自带的模块替换运行前端，并在任何 Go 文件变化时重新编译、
+重启后端——编译失败时正在运行的服务器会保持运行，并打印编译器输出。
 Vite 把 `/api` 代理到 `AGENT_WEB_PORT`（默认 8000）上的后端；端口被占用时脚本会停止并指出占用它的进程。
 Ctrl-C 同时停止前后端。
 
@@ -94,7 +95,8 @@ cd frontend && pnpm install && pnpm build
 cd backend && go run ./cmd/agentweb
 ```
 
-后端随后在 `AGENT_WEB_HOST:AGENT_WEB_PORT`（默认 `127.0.0.1:8000`）上同时提供 API 和 `frontend/dist`。
+后端随后在 `AGENT_WEB_HOST:AGENT_WEB_PORT`（默认 `127.0.0.1:8000`）上同时提供 API 和
+`backend/internal/webui/dist`。
 
 直接从 GitHub 运行，无需 clone，也无需 Node——构建好的前端已经内嵌在二进制里
 （`backend/internal/webui/dist`）：
@@ -103,7 +105,9 @@ cd backend && go run ./cmd/agentweb
 go run github.com/lmy375/agent-web/backend/cmd/agentweb@latest
 ```
 
-修改前端之后，请运行 `scripts/sync-dist.sh` 并提交更新后的内嵌副本，否则 `@latest` 会一直提供旧界面。
+在 `frontend/` 下执行 `pnpm build` 会直接写入 `backend/internal/webui/dist`，没有单独的复制步骤：
+修改前端后把重新构建的目录和源码一起提交即可。已提交的副本过期时 CI 会拒绝这次推送；
+被跟踪的副本始终是一份可以运行的构建，所以即使忘了重新构建，默认分支仍然可以直接启动。
 
 ## 创建线程
 
@@ -169,7 +173,7 @@ Pi 提供 `thinking`（即 `pi --thinking` 接受的等级）。每个选项默�
 | `AGENT_WEB_CLAUDE_OAUTH_TOKEN` | 未设置 | 来自 `claude setup-token` 的令牌，在没有 `claude login` 时使用 |
 | `AGENT_WEB_IDLE_TIMEOUT_S` | `900` | 空闲 harness 进程在多少秒后被停止 |
 | `AGENT_WEB_HOST` / `AGENT_WEB_PORT` | `127.0.0.1` / `8000` | 监听地址 |
-| `AGENT_WEB_STATIC_DIR` | 存在 `../frontend/dist` 时用它，否则用内嵌副本 | 要提供的前端构建产物 |
+| `AGENT_WEB_STATIC_DIR` | 仓库中存在 `backend/internal/webui/dist` 时用它，否则用内嵌副本 | 要提供的前端构建产物 |
 | `AGENT_WEB_PASSWORD` | 未设置 | 网页界面密码；未设置则不启用登录页 |
 | `AGENT_WEB_AUTH_TTL_S` | `2592000`（30 天） | 一次登录的有效时长 |
 | `AGENT_WEB_COOKIE_SECURE` | 自动 | 强制给登录 Cookie 加上 `Secure`；自动表示在 https 下开启 |

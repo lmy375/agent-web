@@ -95,11 +95,13 @@ Development, both sides reloading:
 ```
 
 Open http://localhost:5173. The script installs the frontend dependencies the
-first time, runs Vite with its own module replacement, and rebuilds and
-restarts the backend whenever a Go file changes — a build that fails leaves the
-running server up and prints the compiler's output. Vite proxies `/api` to the
-backend on `AGENT_WEB_PORT` (default 8000); a port already in use stops the
-script and names what holds it. Ctrl-C stops both sides.
+first time, builds the frontend into `backend/internal/webui/dist` when the
+sources are newer than the last build, runs Vite with its own module
+replacement, and rebuilds and restarts the backend whenever a Go file changes —
+a build that fails leaves the running server up and prints the compiler's
+output. Vite proxies `/api` to the backend on `AGENT_WEB_PORT` (default 8000);
+a port already in use stops the script and names what holds it. Ctrl-C stops
+both sides.
 
 One process:
 
@@ -111,7 +113,7 @@ cd frontend && pnpm install && pnpm build
 cd backend && go run ./cmd/agentweb
 ```
 
-The backend then serves `frontend/dist` alongside the API on
+The backend then serves `backend/internal/webui/dist` alongside the API on
 `AGENT_WEB_HOST:AGENT_WEB_PORT` (default `127.0.0.1:8000`).
 
 From GitHub, no clone and no Node — the built frontend is embedded in the
@@ -121,8 +123,11 @@ binary (`backend/internal/webui/dist`):
 go run github.com/lmy375/agent-web/backend/cmd/agentweb@latest
 ```
 
-After changing the frontend, run `scripts/sync-dist.sh` and commit the
-refreshed embedded copy, or `@latest` keeps serving the old UI.
+`pnpm build` in `frontend/` writes straight into `backend/internal/webui/dist`,
+so there is no separate copy step: commit the rebuilt directory together with
+the source change. CI rejects a push whose committed copy is stale, and the
+tracked copy is always a working build, so the default branch stays runnable
+even if a rebuild is forgotten.
 
 ## Starting a thread
 
@@ -209,7 +214,7 @@ Environment variables prefixed `AGENT_WEB_`, read from the environment or from a
 | `AGENT_WEB_CLAUDE_OAUTH_TOKEN` | unset | Token from `claude setup-token`, when there is no `claude login` |
 | `AGENT_WEB_IDLE_TIMEOUT_S` | `900` | Seconds before an idle harness process is stopped |
 | `AGENT_WEB_HOST` / `AGENT_WEB_PORT` | `127.0.0.1` / `8000` | Bind address |
-| `AGENT_WEB_STATIC_DIR` | `../frontend/dist` if present, else embedded | Built frontend to serve |
+| `AGENT_WEB_STATIC_DIR` | repo's `backend/internal/webui/dist` if present, else embedded | Built frontend to serve |
 | `AGENT_WEB_PASSWORD` | unset | Password for the web UI; unset disables the login screen |
 | `AGENT_WEB_AUTH_TTL_S` | `2592000` (30 days) | How long a login lasts |
 | `AGENT_WEB_COOKIE_SECURE` | auto | Force `Secure` on the auth cookie; auto = on over https |

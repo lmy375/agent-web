@@ -119,6 +119,17 @@ if [ ! -d "$ROOT/frontend/node_modules" ]; then
   (cd "$ROOT/frontend" && pnpm install) || die 'pnpm install failed'
 fi
 
+# The built frontend lives in the Go embed directory and is committed there, so
+# the dev loop refreshes it whenever the frontend sources are newer than the
+# last build.
+DIST="$ROOT/backend/internal/webui/dist/index.html"
+if [ ! -f "$DIST" ] || [ -n "$(find "$ROOT/frontend/src" "$ROOT/frontend/public" \
+  "$ROOT/frontend/index.html" "$ROOT/frontend/package.json" "$ROOT/frontend/vite.config.ts" \
+  -newer "$DIST" -print -quit)" ]; then
+  say 'building frontend into backend/internal/webui/dist'
+  (cd "$ROOT/frontend" && pnpm build) || die 'frontend build failed'
+fi
+
 PORT="$(setting PORT 8000)"
 HOST="$(setting HOST 127.0.0.1)"
 case "$HOST" in
