@@ -37,6 +37,7 @@ export interface DirListing { path: string; parent: string; dirs: { name: string
 export interface FileEntry { name: string; path: string; is_dir: boolean; size: number; modified_at: string }
 export interface FileListing { path: string; entries: FileEntry[] }
 export interface TextFile { path: string; content: string; size: number; modified_at: string }
+export interface BrowserProbe { url: string; embeddable: boolean; reason?: string }
 
 async function uploadFile(dir: string, file: File): Promise<FileEntry> {
   const form = new FormData()
@@ -83,6 +84,11 @@ export const api = {
     remove: (path: string) => call<void>(`/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' }),
     upload: uploadFile,
     downloadUrl: (path: string) => `/api/files/download?path=${encodeURIComponent(path)}`,
+  },
+
+  browser: {
+    probe: (url: string, origin: string) =>
+      call<BrowserProbe>(`/browser/probe?url=${encodeURIComponent(url)}&origin=${encodeURIComponent(origin)}`),
   },
 }
 

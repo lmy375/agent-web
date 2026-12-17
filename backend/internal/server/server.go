@@ -4,17 +4,22 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lmy375/agent-web/backend/internal/chat"
 	"github.com/lmy375/agent-web/backend/internal/config"
 	"github.com/lmy375/agent-web/backend/internal/fsx"
 	"github.com/lmy375/agent-web/backend/internal/protocol"
+	"github.com/lmy375/agent-web/backend/internal/webui"
 )
 
 type Server struct {
@@ -53,6 +58,8 @@ func (s *Server) routes() http.Handler {
 	api.HandleFunc("DELETE /api/files", s.deleteFile)
 	api.HandleFunc("POST /api/files/upload", s.uploadFile)
 	api.HandleFunc("GET /api/files/download", s.downloadFile)
+	api.HandleFunc("GET /api/files/preview/{path...}", s.previewFile)
+	api.HandleFunc("GET /api/browser/probe", s.probeBrowser)
 
 	api.HandleFunc("GET /api/threads", s.listThreads)
 	api.HandleFunc("POST /api/threads", s.createThread)
@@ -89,21 +96,35 @@ func (s *Server) guard(next http.Handler) http.Handler {
 
 // static serves the built frontend, falling back to index.html so the client
 // router owns every non-/api path. It stays public: the login page loads from it.
+// An explicit StaticDir wins (dev.sh points at frontend/dist); otherwise the
+// copy embedded in the binary is served, so `go run ...@latest` needs no build.
 func (s *Server) static() http.Handler {
-	if s.cfg.StaticDir == "" {
+	if s.cfg.StaticDir != "" {
+		return spaHandler(os.DirFS(s.cfg.StaticDir))
+	}
+	return spaHandler(webui.Dist())
+}
+
+func spaHandler(dist fs.FS) http.Handler {
+	files := http.FileServerFS(dist)
+	index, err := fs.ReadFile(dist, "index.html")
+	if err != nil {
+		// The embed pattern matches at least a placeholder, so this is only
+		// reachable through a hand-built fs.FS without an index.
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			http.Error(w, "frontend not built; run `pnpm build` in frontend/", http.StatusNotFound)
+			http.Error(w, "frontend not built", http.StatusNotFound)
 		})
 	}
-	files := http.FileServer(http.Dir(s.cfg.StaticDir))
-	index := filepath.Join(s.cfg.StaticDir, "index.html")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		candidate := filepath.Join(s.cfg.StaticDir, filepath.Clean(r.URL.Path))
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			files.ServeHTTP(w, r)
-			return
+		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if name != "" {
+			if info, err := fs.Stat(dist, name); err == nil && !info.IsDir() {
+				files.ServeHTTP(w, r)
+				return
+			}
 		}
-		http.ServeFile(w, r, index)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(index))
 	})
 }
 

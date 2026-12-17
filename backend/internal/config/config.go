@@ -105,8 +105,9 @@ func envList(name string, fallback []string) []string {
 	return out
 }
 
-// defaultStaticDir serves the built frontend when it is sitting where the repo
-// layout puts it, so `go run ./cmd/agentweb` is a single-process deployment.
+// defaultStaticDir prefers the built frontend sitting where the repo layout
+// puts it, so `go run ./cmd/agentweb` picks up a fresh `pnpm build`. When no
+// directory is found the server falls back to the copy embedded in the binary.
 func defaultStaticDir() string {
 	for _, candidate := range []string{"../frontend/dist", "frontend/dist"} {
 		if info, err := os.Stat(candidate); err == nil && info.IsDir() {

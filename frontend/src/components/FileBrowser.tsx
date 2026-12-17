@@ -1,13 +1,14 @@
 import type { DisplayError } from '@/i18n/core'
 import { useI18n } from '@/i18n'
 import {
-  ArrowLeft, ChevronRight, Download, File as FileIcon, Folder, FolderOpen, FolderPlus,
+  ArrowLeft, ChevronRight, Download, File as FileIcon, Folder, FolderOpen, FolderPlus, Globe,
   LoaderCircle, RefreshCw, Trash2, Upload, X,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, ReactNode } from 'react'
 import { api, type FileEntry } from '@/lib/api'
 import { baseName, cn, homeRelative } from '@/lib/utils'
+import { usePanel } from '@/store/panel'
 import { useWorkspace } from '@/store/workspace'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Button } from './ui/button'
@@ -37,6 +38,7 @@ function asError(error: unknown): DisplayError {
 export function FileBrowser({ root }: { root: string }) {
   const { t, formatError } = useI18n()
   const home = useWorkspace((s) => s.config?.home_dir ?? null)
+  const openBrowser = usePanel((s) => s.openBrowser)
   const [trees, setTrees] = useState<Record<string, FileEntry[]>>({})
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [loadingDirs, setLoadingDirs] = useState<ReadonlySet<string>>(new Set())
@@ -299,15 +301,22 @@ export function FileBrowser({ root }: { root: string }) {
                 </IconButton>
               </>
             ) : (
-              <a
-                href={api.files.downloadUrl(entry.path)}
-                download={entry.name}
-                title={t('downloadFile', { name: entry.name })}
-                aria-label={t('downloadFile', { name: entry.name })}
-                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ink-soft transition-colors hover:bg-rule/70 hover:text-ink"
-              >
-                <Download size={13} />
-              </a>
+              <>
+                {/\.html?$/i.test(entry.name) && (
+                  <IconButton label={t('openInBrowser')} onClick={() => openBrowser(entry.path)}>
+                    <Globe size={13} />
+                  </IconButton>
+                )}
+                <a
+                  href={api.files.downloadUrl(entry.path)}
+                  download={entry.name}
+                  title={t('downloadFile', { name: entry.name })}
+                  aria-label={t('downloadFile', { name: entry.name })}
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ink-soft transition-colors hover:bg-rule/70 hover:text-ink"
+                >
+                  <Download size={13} />
+                </a>
+              </>
             )}
             <IconButton label={t('deleteItem', { name: entry.name })} onClick={() => setDeleting(entry)} className="hover:text-failed">
               <Trash2 size={13} />

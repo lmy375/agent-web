@@ -1,5 +1,7 @@
 # agent-web
 
+English | [简体中文](README.zh.md)
+
 A remote, browser-based UI for the coding agents installed on one machine.
 Today that is [Claude Code](https://docs.anthropic.com/en/docs/claude-code),
 [Codex](https://developers.openai.com/codex/cli),
@@ -51,9 +53,11 @@ works: the same transcript, the same permission card, the same composer.
 - Slash-command autocomplete and `@` file search, both from the server
 - Pick a working directory per thread: type a path, or browse the machine from
   the folder button beside it
-- A right-hand files-and-terminal panel rooted at the active thread's directory:
-  a lazy file tree with upload, download, folder creation, deletion and text
-  editing, plus a PTY-backed shell over WebSocket with resizing and restart
+- A right-hand files, terminal and browser panel rooted at the active thread's
+  directory: a lazy file tree with upload, download, folder creation, deletion
+  and text editing, a PTY-backed shell over WebSocket with resizing and
+  restart, and an iframe browser for local HTML files, localhost servers and
+  public pages that explains when a site refuses framing
 - Idle harness processes are stopped and transparently resumed on the next prompt
 - Optional single-password login covering the REST API and the event streams
 
@@ -109,6 +113,16 @@ cd backend && go run ./cmd/agentweb
 
 The backend then serves `frontend/dist` alongside the API on
 `AGENT_WEB_HOST:AGENT_WEB_PORT` (default `127.0.0.1:8000`).
+
+From GitHub, no clone and no Node — the built frontend is embedded in the
+binary (`backend/internal/webui/dist`):
+
+```bash
+go run github.com/lmy375/agent-web/backend/cmd/agentweb@latest
+```
+
+After changing the frontend, run `scripts/sync-dist.sh` and commit the
+refreshed embedded copy, or `@latest` keeps serving the old UI.
 
 ## Starting a thread
 
@@ -195,7 +209,7 @@ Environment variables prefixed `AGENT_WEB_`, read from the environment or from a
 | `AGENT_WEB_CLAUDE_OAUTH_TOKEN` | unset | Token from `claude setup-token`, when there is no `claude login` |
 | `AGENT_WEB_IDLE_TIMEOUT_S` | `900` | Seconds before an idle harness process is stopped |
 | `AGENT_WEB_HOST` / `AGENT_WEB_PORT` | `127.0.0.1` / `8000` | Bind address |
-| `AGENT_WEB_STATIC_DIR` | `../frontend/dist` if present | Built frontend to serve |
+| `AGENT_WEB_STATIC_DIR` | `../frontend/dist` if present, else embedded | Built frontend to serve |
 | `AGENT_WEB_PASSWORD` | unset | Password for the web UI; unset disables the login screen |
 | `AGENT_WEB_AUTH_TTL_S` | `2592000` (30 days) | How long a login lasts |
 | `AGENT_WEB_COOKIE_SECURE` | auto | Force `Secure` on the auth cookie; auto = on over https |
@@ -236,6 +250,8 @@ way (VPN, SSH tunnel, authenticating reverse proxy).
 | DELETE | `/api/files?path=` | Delete a file or folder tree |
 | POST | `/api/files/upload` | Multipart upload (`dir` field plus one `file` part) |
 | GET | `/api/files/download?path=` | Download a file as an attachment |
+| GET | `/api/files/preview/{path...}` | Serve a local file for the browser panel, sandboxed with a CSP so its scripts stay out of the app origin |
+| GET | `/api/browser/probe?url=&origin=` | Check whether a URL allows iframe embedding: `X-Frame-Options`, CSP `frame-ancestors`, mixed content |
 | WS | `/ws/terminal?cwd=&cols=&rows=` | PTY shell: JSON `input`/`resize` frames in, binary output and `exit` JSON frames out |
 | GET | `/api/events` | SSE. `thread_updated` and `thread_deleted` for every thread |
 | GET / POST | `/api/threads` | The directory (keyset `cursor`) / create a thread |

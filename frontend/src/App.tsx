@@ -82,8 +82,8 @@ function Panes() {
   const onThread = threadID !== undefined
   const onSettings = useMatch('/settings') !== null
   const onPage = onThread || onSettings
-  // The file browser and terminal follow the open thread's directory; outside
-  // a thread they fall back to the workspace root.
+  // The file browser, terminal and browser follow the open thread's directory;
+  // outside a thread they fall back to the workspace root.
   const panelRoot = threads.find((thread) => thread.thread_id === threadID)?.cwd ?? config?.root_dir ?? null
   return (
     <div className="flex h-full bg-surface">
