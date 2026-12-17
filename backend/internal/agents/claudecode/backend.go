@@ -107,7 +107,7 @@ func (b *Backend) RuntimeInfo(ctx context.Context) protocol.AgentRuntimeInfo {
 
 func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 	defaults := protocol.ThreadOptions{
-		Model:    ptr("default"),
+		Model:    protocol.Ptr("default"),
 		Settings: map[string]string{"permission-mode": "manual", "effort": "high"},
 	}
 	info := protocol.AgentRuntimeInfo{
@@ -118,7 +118,7 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 		Commands:   []protocol.SlashCommandInfo{},
 	}
 	if _, err := exec.LookPath(b.opts.Bin); err != nil {
-		info.UnavailableReason = ptr("the `claude` CLI is not on PATH; install Claude Code or set AGENT_WEB_CLAUDE_PATH")
+		info.UnavailableReason = protocol.Ptr("the `claude` CLI is not on PATH; install Claude Code or set AGENT_WEB_CLAUDE_PATH")
 		return info
 	}
 
@@ -140,25 +140,25 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 		onExit:           func(error) {},
 	})
 	if err != nil {
-		info.UnavailableReason = ptr(err.Error())
+		info.UnavailableReason = protocol.Ptr(err.Error())
 		return info
 	}
-	defer proc.stop()
+	defer proc.Stop()
 
 	probeCtx, cancel := context.WithTimeout(ctx, initializeTimeout)
 	defer cancel()
 	response, err := proc.control(probeCtx, map[string]any{"subtype": "initialize", "hooks": nil}, initializeTimeout)
 	if err != nil {
-		info.UnavailableReason = ptr("claude did not answer initialize: " + err.Error())
+		info.UnavailableReason = protocol.Ptr("claude did not answer initialize: " + err.Error())
 		return info
 	}
 	var server serverInfo
 	if json.Unmarshal(response, &server) != nil {
-		info.UnavailableReason = ptr("claude returned an initialize response this build cannot read")
+		info.UnavailableReason = protocol.Ptr("claude returned an initialize response this build cannot read")
 		return info
 	}
 	if server.Account == nil {
-		info.UnavailableReason = ptr("not signed in; run `claude login` or set AGENT_WEB_CLAUDE_OAUTH_TOKEN")
+		info.UnavailableReason = protocol.Ptr("not signed in; run `claude login` or set AGENT_WEB_CLAUDE_OAUTH_TOKEN")
 		return info
 	}
 	info.Models = server.modelOptions()
@@ -215,7 +215,7 @@ func (b *Backend) launcher(rec chat.ThreadRecord, resume bool) launch {
 	if resume && rec.NativeID != "" {
 		args = append(args, "--resume="+rec.NativeID)
 	} else {
-		args = append(args, "--session-id="+localID(rec.ThreadID))
+		args = append(args, "--session-id="+chat.LocalID(rec.ThreadID))
 	}
 	return launch{bin: b.opts.Bin, args: args, cwd: rec.Cwd, env: b.env()}
 }
@@ -279,7 +279,7 @@ func (b *Backend) LiveState(threadID string) chat.LiveState {
 func (b *Backend) Transcript(_ context.Context, rec chat.ThreadRecord, before string, limit int) (protocol.TranscriptPage, error) {
 	sessionID := rec.NativeID
 	if sessionID == "" {
-		sessionID = localID(rec.ThreadID)
+		sessionID = chat.LocalID(rec.ThreadID)
 	}
 	return readTranscript(rec.ThreadID, rec.Cwd, sessionID, before, limit)
 }
@@ -332,7 +332,7 @@ func (b *Backend) Discard(_ context.Context, rec chat.ThreadRecord) error {
 	}
 	sessionID := rec.NativeID
 	if sessionID == "" {
-		sessionID = localID(rec.ThreadID)
+		sessionID = chat.LocalID(rec.ThreadID)
 	}
 	if path := transcriptPath(rec.Cwd, sessionID); path != "" {
 		_ = os.Remove(path)
@@ -378,16 +378,3 @@ func (b *Backend) reapIdle() {
 		}
 	}
 }
-
-// localID is the thread id without its kind prefix, which for this backend is
-// also the uuid the CLI is told to use as its session id.
-func localID(threadID string) string {
-	for i := 0; i < len(threadID); i++ {
-		if threadID[i] == ':' {
-			return threadID[i+1:]
-		}
-	}
-	return threadID
-}
-
-func ptr[T any](v T) *T { return &v }

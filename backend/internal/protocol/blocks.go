@@ -78,3 +78,16 @@ type ToolResultBlock struct {
 }
 
 func (ToolResultBlock) contentBlock() {}
+
+// EchoBlocks are the user-facing blocks of an owner prompt, which is what the
+// client renders when the harness does not echo the prompt back itself.
+func EchoBlocks(cmd ClientCommand) []UserBlock {
+	blocks := make([]UserBlock, 0, len(cmd.Images)+1)
+	for _, image := range cmd.Images {
+		blocks = append(blocks, image)
+	}
+	if cmd.Text != "" {
+		blocks = append(blocks, Text(cmd.Text))
+	}
+	return blocks
+}

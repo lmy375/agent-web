@@ -213,7 +213,7 @@ func (s *session) stopProcess() {
 	s.proc = nil
 	s.mu.Unlock()
 	if proc != nil {
-		proc.stop()
+		proc.Stop()
 	}
 }
 
@@ -294,7 +294,7 @@ func (s *session) prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 		"parent_tool_use_id": nil,
 		"session_id":         rec.NativeID,
 	}
-	if err := proc.writeJSON(message); err != nil {
+	if err := proc.Send(message); err != nil {
 		s.mu.Lock()
 		s.turn, s.running = "", false
 		s.turnStarted = time.Time{}
@@ -308,7 +308,7 @@ func (s *session) prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 	// -- and emitting it from the very blocks that were sent means the
 	// transcript the browser renders cannot drift from what the model saw.
 	id := cmd.ClientMessageID
-	s.publish(protocol.UserMessage(s.threadID, "prompt-"+id, echoBlocks(cmd), &id, nil))
+	s.publish(protocol.UserMessage(s.threadID, "prompt-"+id, protocol.EchoBlocks(cmd), &id, nil))
 	return nil
 }
 
@@ -325,17 +325,6 @@ func promptBlocks(cmd protocol.ClientCommand) []any {
 	}
 	if cmd.Text != "" {
 		blocks = append(blocks, map[string]any{"type": "text", "text": cmd.Text})
-	}
-	return blocks
-}
-
-func echoBlocks(cmd protocol.ClientCommand) []protocol.UserBlock {
-	blocks := make([]protocol.UserBlock, 0, len(cmd.Images)+1)
-	for _, image := range cmd.Images {
-		blocks = append(blocks, image)
-	}
-	if cmd.Text != "" {
-		blocks = append(blocks, protocol.Text(cmd.Text))
 	}
 	return blocks
 }

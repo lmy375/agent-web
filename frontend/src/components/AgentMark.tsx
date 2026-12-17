@@ -3,7 +3,7 @@ import claudeCodeIcon from '@/assets/agents/claude-code.svg'
 import codexIcon from '@/assets/agents/codex.svg'
 import opencodeIcon from '@/assets/agents/opencode.svg'
 import piIcon from '@/assets/agents/pi.svg'
-import type { AgentKind } from '@/store/protocol'
+import type { AgentKind } from '@/lib/protocol'
 import { cn } from '@/lib/utils'
 
 /**

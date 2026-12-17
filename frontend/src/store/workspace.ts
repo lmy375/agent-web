@@ -4,7 +4,7 @@ import { LocalizedError, type DisplayError } from '@/i18n/core'
 import { create } from 'zustand'
 import { api, subscribe, type AuthStatus, type ServerConfig } from '@/lib/api'
 import { useLanguage } from '@/i18n'
-import type { AgentDescriptor, AgentKind, ServerEvent, ThreadOptions, ThreadSummary, WorkspaceSettings } from './protocol'
+import type { AgentDescriptor, AgentKind, ServerEvent, ThreadOptions, ThreadSummary, WorkspaceSettings } from '@/lib/protocol'
 
 interface WorkspaceState {
   auth: AuthStatus | null

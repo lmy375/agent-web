@@ -199,9 +199,9 @@ export function FileBrowser({ root }: { root: string }) {
     return (
       <div className="flex h-full min-h-0 flex-col">
         <div className="flex h-10 shrink-0 items-center gap-1 border-b border-rule/70 px-2">
-          <IconButton label={t('backToFiles')} onClick={requestCloseEditor}>
+          <Button size="iconSm" variant="quiet" className="hover:bg-rule/70" aria-label={t('backToFiles')} title={t('backToFiles')} onClick={requestCloseEditor}>
             <ArrowLeft size={15} />
-          </IconButton>
+          </Button>
           <span className="min-w-0 flex-1 truncate px-1 font-mono text-[11px] text-ink-soft" title={editing.path}>
             {baseName(editing.path)}
           </span>
@@ -293,19 +293,19 @@ export function FileBrowser({ root }: { root: string }) {
           <div className="flex shrink-0 items-center opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
             {entry.is_dir ? (
               <>
-                <IconButton label={t('uploadTo', { name: entry.name })} onClick={() => chooseUpload(entry.path)} disabled={uploadingTo !== null}>
+                <Button size="iconSm" variant="quiet" className="hover:bg-rule/70" aria-label={t('uploadTo', { name: entry.name })} title={t('uploadTo', { name: entry.name })} onClick={() => chooseUpload(entry.path)} disabled={uploadingTo !== null}>
                   {uploadingTo === entry.path ? <LoaderCircle size={13} className="animate-spin" /> : <Upload size={13} />}
-                </IconButton>
-                <IconButton label={t('newFolderIn', { name: entry.name })} onClick={() => setNewFolderIn(entry.path)}>
+                </Button>
+                <Button size="iconSm" variant="quiet" className="hover:bg-rule/70" aria-label={t('newFolderIn', { name: entry.name })} title={t('newFolderIn', { name: entry.name })} onClick={() => setNewFolderIn(entry.path)}>
                   <FolderPlus size={13} />
-                </IconButton>
+                </Button>
               </>
             ) : (
               <>
                 {/\.html?$/i.test(entry.name) && (
-                  <IconButton label={t('openInBrowser')} onClick={() => openBrowser(entry.path)}>
+                  <Button size="iconSm" variant="quiet" className="hover:bg-rule/70" aria-label={t('openInBrowser')} title={t('openInBrowser')} onClick={() => openBrowser(entry.path)}>
                     <Globe size={13} />
-                  </IconButton>
+                  </Button>
                 )}
                 <a
                   href={api.files.downloadUrl(entry.path)}
@@ -318,9 +318,9 @@ export function FileBrowser({ root }: { root: string }) {
                 </a>
               </>
             )}
-            <IconButton label={t('deleteItem', { name: entry.name })} onClick={() => setDeleting(entry)} className="hover:text-failed">
+            <Button size="iconSm" variant="quiet" className="hover:bg-rule/70 hover:text-failed" aria-label={t('deleteItem', { name: entry.name })} title={t('deleteItem', { name: entry.name })} onClick={() => setDeleting(entry)}>
               <Trash2 size={13} />
-            </IconButton>
+            </Button>
           </div>
         </div>
         {entry.is_dir && expanded.has(entry.path) && renderDir(entry.path, depth + 1)}
@@ -334,15 +334,15 @@ export function FileBrowser({ root }: { root: string }) {
         <span className="min-w-0 flex-1 truncate px-1 font-mono text-[11px] text-ink-faint" title={root}>
           {homeRelative(root, home)}
         </span>
-        <IconButton label={t('uploadFiles')} onClick={() => chooseUpload(root)} disabled={uploadingTo !== null}>
+        <Button size="iconSm" variant="quiet" className="hover:bg-rule/70" aria-label={t('uploadFiles')} title={t('uploadFiles')} onClick={() => chooseUpload(root)} disabled={uploadingTo !== null}>
           {uploadingTo === root ? <LoaderCircle size={14} className="animate-spin" /> : <Upload size={14} />}
-        </IconButton>
-        <IconButton label={t('newFolder')} onClick={() => setNewFolderIn(root)}>
+        </Button>
+        <Button size="iconSm" variant="quiet" className="hover:bg-rule/70" aria-label={t('newFolder')} title={t('newFolder')} onClick={() => setNewFolderIn(root)}>
           <FolderPlus size={14} />
-        </IconButton>
-        <IconButton label={t('refreshFiles')} onClick={refresh}>
+        </Button>
+        <Button size="iconSm" variant="quiet" className="hover:bg-rule/70" aria-label={t('refreshFiles')} title={t('refreshFiles')} onClick={refresh}>
           <RefreshCw size={14} />
-        </IconButton>
+        </Button>
       </div>
       {banner}
       <div role="tree" aria-label={t('files')} className="min-h-0 flex-1 overflow-auto py-2">
@@ -373,30 +373,6 @@ export function FileBrowser({ root }: { root: string }) {
         />
       )}
     </div>
-  )
-}
-
-function IconButton({ label, onClick, children, className, disabled }: {
-  label: string
-  onClick: () => void
-  children: ReactNode
-  className?: string
-  disabled?: boolean
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={label}
-      title={label}
-      disabled={disabled}
-      className={cn(
-        'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ink-soft transition-colors hover:bg-rule/70 hover:text-ink disabled:pointer-events-none disabled:opacity-50',
-        className,
-      )}
-    >
-      {children}
-    </button>
   )
 }
 

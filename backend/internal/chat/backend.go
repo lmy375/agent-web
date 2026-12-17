@@ -7,6 +7,7 @@ package chat
 
 import (
 	"context"
+	"strings"
 
 	"github.com/lmy375/agent-web/backend/internal/protocol"
 )
@@ -102,3 +103,13 @@ type Deps struct {
 
 // StateChanged republishes a thread's directory row after its run state moved.
 func (d Deps) StateChanged(threadID string) { d.Registry.Republish(threadID) }
+
+// LocalID is the thread id without its kind prefix, which is the uuid a
+// harness is told to use for a new session.
+func LocalID(threadID string) string {
+	_, id, ok := strings.Cut(threadID, ":")
+	if !ok {
+		return threadID
+	}
+	return id
+}

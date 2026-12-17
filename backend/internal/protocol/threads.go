@@ -3,6 +3,7 @@ package protocol
 import (
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"strings"
 	"time"
 )
@@ -35,13 +36,11 @@ func (o ThreadOptions) Merge(next ThreadOptions) ThreadOptions {
 		o.Model = next.Model
 	}
 	if len(next.Settings) > 0 {
-		merged := make(map[string]string, len(o.Settings)+len(next.Settings))
-		for id, value := range o.Settings {
-			merged[id] = value
+		merged := maps.Clone(o.Settings)
+		if merged == nil {
+			merged = map[string]string{}
 		}
-		for id, value := range next.Settings {
-			merged[id] = value
-		}
+		maps.Copy(merged, next.Settings)
 		o.Settings = merged
 	}
 	return o
@@ -62,10 +61,7 @@ func (o *ThreadOptions) UnmarshalJSON(data []byte) error {
 	}
 	*o = ThreadOptions(raw.plain)
 	if raw.Effort != nil && o.Settings["effort"] == "" {
-		if o.Settings == nil {
-			o.Settings = map[string]string{}
-		}
-		o.Settings["effort"] = *raw.Effort
+		o.Set("effort", *raw.Effort)
 	}
 	return nil
 }

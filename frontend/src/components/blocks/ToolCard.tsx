@@ -1,7 +1,7 @@
 import { ChevronRight, FilePenLine, FileSearch, Globe, ListTodo, Network, Search, Terminal, Wrench } from 'lucide-react'
 import { useI18n } from '@/i18n'
 import { useId, useState } from 'react'
-import type { ToolKind } from '@/store/protocol'
+import type { ToolKind } from '@/lib/protocol'
 import type { Item, ToolBlock } from '@/store/transcript'
 import { resultText, toolPreview } from '@/lib/toolSummary'
 import { imageSrc } from '@/lib/images'

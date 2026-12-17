@@ -111,7 +111,7 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 		Commands:   []protocol.SlashCommandInfo{},
 	}
 	if _, err := exec.LookPath(b.opts.Bin); err != nil {
-		info.UnavailableReason = ptr("the `pi` CLI is not on PATH; install it with `npm i -g @earendil-works/pi-coding-agent` or set AGENT_WEB_PI_PATH")
+		info.UnavailableReason = protocol.Ptr("the `pi` CLI is not on PATH; install it with `npm i -g @earendil-works/pi-coding-agent` or set AGENT_WEB_PI_PATH")
 		return info
 	}
 	cwd := b.opts.DefaultCwd
@@ -125,10 +125,10 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 		onExit:      func(error) {},
 	})
 	if err != nil {
-		info.UnavailableReason = ptr(err.Error())
+		info.UnavailableReason = protocol.Ptr(err.Error())
 		return info
 	}
-	defer proc.stop()
+	defer proc.Stop()
 
 	probeCtx, cancel := context.WithTimeout(ctx, startupTimeout)
 	defer cancel()
@@ -137,40 +137,40 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 	// an empty list is pi's way of saying nobody is signed in.
 	raw, err := proc.request(probeCtx, map[string]any{"type": "get_available_models"}, startupTimeout)
 	if err != nil {
-		info.UnavailableReason = ptr("pi did not answer get_available_models: " + err.Error())
+		info.UnavailableReason = protocol.Ptr("pi did not answer get_available_models: " + err.Error())
 		return info
 	}
 	var catalog struct {
 		Models []model `json:"models"`
 	}
 	if json.Unmarshal(raw, &catalog) != nil {
-		info.UnavailableReason = ptr("pi returned a model list this build cannot read")
+		info.UnavailableReason = protocol.Ptr("pi returned a model list this build cannot read")
 		return info
 	}
 	if len(catalog.Models) == 0 {
-		info.UnavailableReason = ptr("no provider is signed in; run `pi` and use /login, or export a provider API key")
+		info.UnavailableReason = protocol.Ptr("no provider is signed in; run `pi` and use /login, or export a provider API key")
 		return info
 	}
 	for _, m := range catalog.Models {
 		option := protocol.ModelOption{ID: m.option(), Label: m.option()}
 		if m.Name != "" && m.Name != m.ID {
-			option.Description = ptr(m.Name)
+			option.Description = protocol.Ptr(m.Name)
 		}
 		info.Models = append(info.Models, option)
 	}
 
 	raw, err = proc.request(probeCtx, map[string]any{"type": "get_state"}, requestTimeout)
 	if err != nil {
-		info.UnavailableReason = ptr("pi did not answer get_state: " + err.Error())
+		info.UnavailableReason = protocol.Ptr("pi did not answer get_state: " + err.Error())
 		return info
 	}
 	var state sessionState
 	if json.Unmarshal(raw, &state) != nil {
-		info.UnavailableReason = ptr("pi returned a state this build cannot read")
+		info.UnavailableReason = protocol.Ptr("pi returned a state this build cannot read")
 		return info
 	}
 	if state.Model != nil {
-		info.Defaults.Model = ptr(state.Model.option())
+		info.Defaults.Model = protocol.Ptr(state.Model.option())
 	}
 	if state.ThinkingLevel != "" {
 		info.Defaults.Settings["thinking"] = state.ThinkingLevel
@@ -178,14 +178,14 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 
 	raw, err = proc.request(probeCtx, map[string]any{"type": "get_commands"}, requestTimeout)
 	if err != nil {
-		info.UnavailableReason = ptr("pi did not answer get_commands: " + err.Error())
+		info.UnavailableReason = protocol.Ptr("pi did not answer get_commands: " + err.Error())
 		return info
 	}
 	var commands struct {
 		Commands []rpcCommand `json:"commands"`
 	}
 	if json.Unmarshal(raw, &commands) != nil {
-		info.UnavailableReason = ptr("pi returned a command list this build cannot read")
+		info.UnavailableReason = protocol.Ptr("pi returned a command list this build cannot read")
 		return info
 	}
 	for _, c := range commands.Commands {
@@ -202,7 +202,7 @@ func (b *Backend) launcher(rec chat.ThreadRecord, resume bool) launch {
 	if resume && rec.NativeID != "" {
 		args = append(args, "--session", rec.NativeID)
 	} else {
-		args = append(args, "--session-id", localID(rec.ThreadID))
+		args = append(args, "--session-id", chat.LocalID(rec.ThreadID))
 	}
 	if rec.Options.Model != nil {
 		args = append(args, "--model", *rec.Options.Model)
@@ -353,15 +353,4 @@ func (b *Backend) reapIdle() {
 			}
 		}
 	}
-}
-
-// localID is the thread id without its kind prefix, which for this backend is
-// also the id pi is told to use for a new session.
-func localID(threadID string) string {
-	for i := 0; i < len(threadID); i++ {
-		if threadID[i] == ':' {
-			return threadID[i+1:]
-		}
-	}
-	return threadID
 }

@@ -7,12 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/lmy375/agent-web/backend/internal/agents/harness"
 	"github.com/lmy375/agent-web/backend/internal/chat"
 	"github.com/lmy375/agent-web/backend/internal/protocol"
 )
@@ -59,7 +59,7 @@ func testSession(t *testing.T) (*session, *[]protocol.ServerEvent, *lineSink) {
 	}
 	s := newSession("pi:thread", deps, nil)
 	sink := &lineSink{}
-	s.proc = &process{stdin: sink, pending: map[string]chan response{}, done: make(chan struct{})}
+	s.proc = &process{Process: harness.New(sink)}
 	return s, &published, sink
 }
 
@@ -335,10 +335,10 @@ func TestExtensionDialogRoundTrip(t *testing.T) {
 // A model pi refuses must not stay in the row, and a level it clamps must be
 // read back: both come from the get_state that follows every option change.
 func TestApplyOptionsReadsBackWhatPiKept(t *testing.T) {
-	s, _, _ := testSession(t)
+	s, _, sink := testSession(t)
 	proc := s.proc
 	rec := chat.ThreadRecord{ThreadID: "pi:thread", AgentKind: protocol.KindPi, Cwd: t.TempDir(),
-		Options: protocol.ThreadOptions{Model: ptr("openai-codex/gpt-5.5"), Settings: map[string]string{"thinking": "max"}}}
+		Options: protocol.ThreadOptions{Model: protocol.Ptr("openai-codex/gpt-5.5"), Settings: map[string]string{"thinking": "max"}}}
 	if err := s.deps.Registry.Put(rec); err != nil {
 		t.Fatal(err)
 	}
@@ -351,22 +351,27 @@ func TestApplyOptionsReadsBackWhatPiKept(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- s.applyOptions(context.Background(), rec) }()
-	for i := 1; i <= len(answers); i++ {
-		id := "req_" + strconv.Itoa(i)
+	for i, answer := range answers {
+		var id string
 		for {
-			proc.pendingMu.Lock()
-			_, ok := proc.pending[id]
-			proc.pendingMu.Unlock()
-			if ok {
+			written := sink.written()
+			if len(written) > i {
+				var request struct {
+					ID string `json:"id"`
+				}
+				_ = json.Unmarshal([]byte(written[i]), &request)
+				id = request.ID
 				break
 			}
 			time.Sleep(time.Millisecond)
 		}
 		var r response
-		_ = json.Unmarshal([]byte(answers[i-1]), &r)
-		r.ID = id
-		line, _ := json.Marshal(r)
-		proc.resolve(line)
+		_ = json.Unmarshal([]byte(answer), &r)
+		if r.Success {
+			proc.Resolve(id, r.Data, "")
+		} else {
+			proc.Resolve(id, nil, r.Error)
+		}
 	}
 	if err := <-done; err != nil {
 		t.Fatalf("applyOptions: %v", err)

@@ -146,12 +146,12 @@ func (b *Backend) ensureServer(ctx context.Context) (*client, error) {
 	}
 	params := map[string]any{"clientInfo": map[string]any{"name": "agent-web", "version": "0.1.0"}}
 	if err := server.call(ctx, "initialize", params, &info); err != nil {
-		server.stop()
+		server.Stop()
 		return nil, protocol.Errorf(protocol.CodeAgentUnavailable, "codex did not initialize: %v", err)
 	}
 	// The server does nothing until the handshake is acknowledged.
 	if err := server.notify("initialized", map[string]any{}); err != nil {
-		server.stop()
+		server.Stop()
 		return nil, protocol.Errorf(protocol.CodeAgentUnavailable, "%v", err)
 	}
 
@@ -213,19 +213,19 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 		Commands: []protocol.SlashCommandInfo{},
 	}
 	if _, err := exec.LookPath(b.opts.Bin); err != nil {
-		info.UnavailableReason = strPtr("the `codex` CLI is not on PATH; install Codex or set AGENT_WEB_CODEX_PATH")
+		info.UnavailableReason = protocol.Ptr("the `codex` CLI is not on PATH; install Codex or set AGENT_WEB_CODEX_PATH")
 		return info
 	}
 	server, err := b.ensureServer(ctx)
 	if err != nil {
-		info.UnavailableReason = strPtr(err.Error())
+		info.UnavailableReason = protocol.Ptr(err.Error())
 		return info
 	}
 	var models struct {
 		Data []modelEntry `json:"data"`
 	}
 	if err := server.call(ctx, "model/list", map[string]any{}, &models); err != nil {
-		info.UnavailableReason = strPtr("codex could not list models: " + err.Error())
+		info.UnavailableReason = protocol.Ptr("codex could not list models: " + err.Error())
 		return info
 	}
 	info.Models = modelOptions(models.Data)
@@ -591,7 +591,7 @@ func (b *Backend) Close() {
 	b.server = nil
 	b.mu.Unlock()
 	if server != nil {
-		server.stop()
+		server.Stop()
 	}
 }
 
@@ -611,5 +611,3 @@ func (b *Backend) live(threadID string) (*client, string, error) {
 	}
 	return server, rec.NativeID, nil
 }
-
-func strPtr(s string) *string { return &s }

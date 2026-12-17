@@ -5,10 +5,6 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
-export function stripSystemReminders(text: string): string {
-  return text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim()
-}
-
 export function truncate(s: string, n = 80): string {
   return s.length > n ? s.slice(0, n - 1) + '…' : s
 }

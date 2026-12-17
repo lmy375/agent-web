@@ -1,6 +1,6 @@
 import { useI18n } from '@/i18n'
 import { useState } from 'react'
-import type { InteractionDecision, PermissionPayload } from '@/store/protocol'
+import type { InteractionDecision, PermissionPayload } from '@/lib/protocol'
 import { toolSummary } from '@/lib/toolSummary'
 import { Button } from '../ui/button'
 import { Ask } from './InteractionPanel'

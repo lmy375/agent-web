@@ -1,5 +1,5 @@
 import { translate, type Locale } from '../i18n/core.ts'
-import type { ToolKind } from '@/store/protocol'
+import type { ToolKind } from '@/lib/protocol'
 import { truncate } from './utils.ts'
 
 const text = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v))

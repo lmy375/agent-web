@@ -1,7 +1,7 @@
 import type {
   AgentDescriptor, ClientCommand, CreateThread, ServerEvent,
   ThreadDetail, ThreadList, ThreadSummary, TranscriptPage, WorkspaceSettings,
-} from './apiTypes'
+} from './protocol'
 
 export class ApiError extends Error {
   code: string

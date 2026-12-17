@@ -312,5 +312,3 @@ func uiResponse(requestID, method string, d protocol.InteractionDecision) map[st
 	reply["value"] = answer
 	return reply
 }
-
-func ptr[T any](v T) *T { return &v }

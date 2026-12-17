@@ -159,12 +159,12 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 		Commands:   []protocol.SlashCommandInfo{},
 	}
 	if err := reachable(b.opts.Bin); err != nil {
-		info.UnavailableReason = strPtr(err.Error())
+		info.UnavailableReason = protocol.Ptr(err.Error())
 		return info
 	}
 	server, err := b.ensureServer(ctx)
 	if err != nil {
-		info.UnavailableReason = strPtr(err.Error())
+		info.UnavailableReason = protocol.Ptr(err.Error())
 		return info
 	}
 
@@ -180,7 +180,7 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 		Default map[string]string `json:"default"`
 	}
 	if err := server.request(ctx, "GET", "/config/providers", "", nil, &providers); err != nil {
-		info.UnavailableReason = strPtr("opencode could not list providers: " + err.Error())
+		info.UnavailableReason = protocol.Ptr("opencode could not list providers: " + err.Error())
 		return info
 	}
 	for _, provider := range providers.Providers {
@@ -190,13 +190,13 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 		}
 	}
 	if len(info.Models) == 0 {
-		info.UnavailableReason = strPtr("no OpenCode provider is configured; run `opencode auth login`")
+		info.UnavailableReason = protocol.Ptr("no OpenCode provider is configured; run `opencode auth login`")
 		return info
 	}
 	sortModels(info.Models)
 	// The owner's configured default for the first provider, when there is one.
 	for providerID, modelID := range providers.Default {
-		info.Defaults.Model = strPtr(providerID + "/" + modelID)
+		info.Defaults.Model = protocol.Ptr(providerID + "/" + modelID)
 		break
 	}
 	if info.Defaults.Model == nil {
@@ -352,7 +352,7 @@ func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 
 	b.deps.Publish(protocol.TurnStarted(rec.ThreadID, cmd.ClientMessageID, started))
 	id := cmd.ClientMessageID
-	b.deps.Publish(protocol.UserMessage(rec.ThreadID, "prompt-"+id, echoBlocks(cmd), &id, nil))
+	b.deps.Publish(protocol.UserMessage(rec.ThreadID, "prompt-"+id, protocol.EchoBlocks(cmd), &id, nil))
 	b.setState(rec.ThreadID, protocol.StateRunning)
 
 	// The prompt call only returns when the whole turn is done, so it runs on
@@ -462,17 +462,6 @@ func promptParts(cmd protocol.ClientCommand) []any {
 		parts = append(parts, map[string]any{"type": "text", "text": cmd.Text})
 	}
 	return parts
-}
-
-func echoBlocks(cmd protocol.ClientCommand) []protocol.UserBlock {
-	blocks := make([]protocol.UserBlock, 0, len(cmd.Images)+1)
-	for _, image := range cmd.Images {
-		blocks = append(blocks, image)
-	}
-	if cmd.Text != "" {
-		blocks = append(blocks, protocol.Text(cmd.Text))
-	}
-	return blocks
 }
 
 func (b *Backend) Interrupt(ctx context.Context, threadID string) error {
@@ -649,8 +638,6 @@ func nativeID(requestID string) string {
 	_, native, _ := strings.Cut(requestID, ":")
 	return native
 }
-
-func strPtr(s string) *string { return &s }
 
 func sortModels(models []protocol.ModelOption) {
 	// Provider-then-model order, so the picker is stable across restarts.

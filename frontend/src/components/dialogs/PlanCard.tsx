@@ -1,5 +1,5 @@
 import { useI18n } from '@/i18n'
-import type { InteractionDecision, PlanPayload } from '@/store/protocol'
+import type { InteractionDecision, PlanPayload } from '@/lib/protocol'
 import { Markdown } from '../blocks/Markdown'
 import { Button } from '../ui/button'
 import { Ask } from './InteractionPanel'

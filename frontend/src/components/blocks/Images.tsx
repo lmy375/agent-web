@@ -1,4 +1,4 @@
-import type { ImageBlock } from '@/store/protocol'
+import type { ImageBlock } from '@/lib/protocol'
 import { imageSrc } from '@/lib/images'
 
 export function Images({ blocks }: { blocks: ImageBlock[] }) {

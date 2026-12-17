@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lmy375/agent-web/backend/internal/agents/harness"
 	"github.com/lmy375/agent-web/backend/internal/chat"
 	"github.com/lmy375/agent-web/backend/internal/protocol"
 )
@@ -187,7 +188,7 @@ func (s *session) reconcile(state sessionState) {
 			rec.NativeID = state.SessionFile
 		}
 		if state.Model != nil {
-			rec.Options.Model = ptr(state.Model.option())
+			rec.Options.Model = protocol.Ptr(state.Model.option())
 		}
 		if state.ThinkingLevel != "" {
 			rec.Options.Set("thinking", state.ThinkingLevel)
@@ -201,7 +202,7 @@ func (s *session) stopProcess() {
 	s.proc = nil
 	s.mu.Unlock()
 	if proc != nil {
-		proc.stop()
+		proc.Stop()
 	}
 }
 
@@ -354,7 +355,7 @@ func (s *session) respond(requestID string, decision protocol.InteractionDecisio
 	}
 	if proc == nil {
 		s.publish(protocol.InteractionResolved(s.threadID, requestID, nil))
-		return protocol.Errorf(protocol.CodeAgentUnavailable, "%v", errProcessGone)
+		return protocol.Errorf(protocol.CodeAgentUnavailable, "%v", harness.ErrGone)
 	}
 	if err := proc.send(uiResponse(requestID, p.method, decision)); err != nil {
 		s.publish(protocol.InteractionResolved(s.threadID, requestID, nil))
@@ -516,7 +517,7 @@ func (s *session) onMessageEnd(raw json.RawMessage) {
 	switch m.Role {
 	case "user":
 		if !s.echoed && s.turn != "" {
-			clientMessageID = ptr(s.turn)
+			clientMessageID = protocol.Ptr(s.turn)
 		}
 		s.echoed = true
 	case "assistant":
@@ -659,7 +660,7 @@ func (s *session) onCompaction(raw json.RawMessage) {
 	if env.Reason == "manual" {
 		reason = protocol.CompactManual
 	}
-	s.publish(protocol.ContextBoundary(s.threadID, reason, ptr(env.Result.TokensBefore)))
+	s.publish(protocol.ContextBoundary(s.threadID, reason, protocol.Ptr(env.Result.TokensBefore)))
 
 	if env.Result.EstimatedTokensAfter == nil {
 		return

@@ -1,7 +1,7 @@
 import { LocalizedError } from '@/i18n/core'
 /** Pasted and dropped files on their way into a prompt. The hard limits belong to the agent's
  *  descriptor and are enforced by the server; these are only what is worth sending at all. */
-import type { ImageBlock, ImageMediaType } from '@/store/protocol'
+import type { ImageBlock, ImageMediaType } from '@/lib/protocol'
 
 export const IMAGE_MEDIA_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const
 const MAX_BASE64 = 8_000_000

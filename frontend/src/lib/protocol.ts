@@ -271,3 +271,10 @@ export type ClientCommand =
   | { type: 'set_options'; options: Partial<ThreadOptions> }
   | { type: 'interaction_response'; request_id: string; decision: InteractionDecision }
   | { type: 'stop_task'; task_id: string }
+
+/** Body of POST /threads: a name is derived by the harness later. */
+export interface CreateThread {
+  agent_kind: AgentKind
+  cwd?: string
+  options?: Partial<ThreadOptions>
+}

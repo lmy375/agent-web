@@ -5,7 +5,7 @@ import { api, subscribe } from '@/lib/api'
 import type {
   BackgroundTask, ClientCommand, ContextUsage, ImageBlock, InteractionDecision, InteractionRequest,
   RunningTurn, ServerEvent, ThreadSummary, TurnSummary, UserBlock,
-} from './protocol'
+} from '@/lib/protocol'
 import { applyEvent, dropLocalPrompt, emptyTranscript, localPrompt, prependHistory, type Transcript } from './transcript'
 
 interface ThreadState {

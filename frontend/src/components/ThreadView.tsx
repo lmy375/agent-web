@@ -4,6 +4,7 @@ import { ArrowLeft } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useThread } from '@/store/thread'
+import { useShallow } from 'zustand/react/shallow'
 import { useWorkspace } from '@/store/workspace'
 import { Transcript } from './Transcript'
 import { Composer } from './Composer'
@@ -20,7 +21,24 @@ export function ThreadView({ sidebarOpen }: { sidebarOpen: boolean }) {
   const { id = '' } = useParams()
   const navigate = useNavigate()
   const { config, descriptor, rename, threads } = useWorkspace()
-  const thread = useThread()
+  const thread = useThread(useShallow((s) => ({
+    summary: s.summary,
+    transcript: s.transcript,
+    pending: s.pending,
+    backgroundTasks: s.backgroundTasks,
+    contextUsage: s.contextUsage,
+    currentTurn: s.currentTurn,
+    lastTurn: s.lastTurn,
+    olderCursor: s.olderCursor,
+    prompting: s.prompting,
+    error: s.error,
+    loadOlder: s.loadOlder,
+    prompt: s.prompt,
+    send: s.send,
+    respond: s.respond,
+    stopTask: s.stopTask,
+    clearError: s.clearError,
+  })))
   const open = useThread((s) => s.open)
   const [renaming, setRenaming] = useState(false)
 

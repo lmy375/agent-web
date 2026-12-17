@@ -1,6 +1,6 @@
 import { useI18n } from '@/i18n'
 import { useState } from 'react'
-import type { InteractionDecision, QuestionPayload } from '@/store/protocol'
+import type { InteractionDecision, QuestionPayload } from '@/lib/protocol'
 import { Button } from '../ui/button'
 import { Textarea } from '../ui/field'
 import { Ask } from './InteractionPanel'

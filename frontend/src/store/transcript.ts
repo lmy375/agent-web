@@ -6,7 +6,7 @@
  */
 import type {
   ContentBlock, ImageBlock, ServerEvent, TaskStatus, TextBlock, ToolKind, TranscriptEntry, UserBlock,
-} from './protocol'
+} from '@/lib/protocol'
 
 export interface ToolBlock {
   type: 'tool'

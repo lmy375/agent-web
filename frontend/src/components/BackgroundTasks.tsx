@@ -1,7 +1,7 @@
 import { Bot, ChevronRight, Network, Square, Terminal, Workflow, Wrench } from 'lucide-react'
 import { useI18n } from '@/i18n'
 import { useEffect, useId, useRef, useState } from 'react'
-import type { BackgroundTask } from '@/store/protocol'
+import type { BackgroundTask } from '@/lib/protocol'
 import { Button } from './ui/button'
 import { cn } from '@/lib/utils'
 

@@ -1,4 +1,4 @@
-import type { InteractionDecision, InteractionRequest } from '@/store/protocol'
+import type { InteractionDecision, InteractionRequest } from '@/lib/protocol'
 import { PermissionCard } from './PermissionCard'
 import { QuestionCard } from './QuestionCard'
 import { PlanCard } from './PlanCard'

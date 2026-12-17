@@ -21,6 +21,7 @@ const button = cva(
         md: 'h-9 px-3 text-[0.8125rem]',
         sm: 'h-7 px-2 text-xs',
         icon: 'h-8 w-8',
+        iconSm: 'h-6 w-6',
       },
     },
     defaultVariants: { variant: 'outline', size: 'md' },

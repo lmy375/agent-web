@@ -1,7 +1,7 @@
 import { localeTag } from '@/i18n/core'
 import { useI18n } from '@/i18n'
 import { Fragment } from 'react'
-import type { ContextUsage, TurnSummary } from '@/store/protocol'
+import type { ContextUsage, TurnSummary } from '@/lib/protocol'
 import { cn, compactTokens } from '@/lib/utils'
 
 /**

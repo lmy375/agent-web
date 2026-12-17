@@ -82,7 +82,7 @@ func readTranscript(threadID, path, before string, limit int) (protocol.Transcri
 			// The file does not record what triggered a compaction, so a
 			// manual one reads as automatic here.
 			settled = append(settled, keyed{entry.ID,
-				protocol.ContextBoundary(threadID, protocol.CompactAuto, ptr(entry.TokensBefore)).At(entry.Timestamp)})
+				protocol.ContextBoundary(threadID, protocol.CompactAuto, protocol.Ptr(entry.TokensBefore)).At(entry.Timestamp)})
 		}
 	}
 
@@ -101,7 +101,7 @@ func readTranscript(threadID, path, before string, limit int) (protocol.Transcri
 		page.Entries = append(page.Entries, k.entry)
 	}
 	if start > 0 {
-		page.NextCursor = ptr(settled[start].id)
+		page.NextCursor = protocol.Ptr(settled[start].id)
 	}
 	return page, nil
 }
