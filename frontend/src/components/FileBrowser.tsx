@@ -1,13 +1,13 @@
 import type { DisplayError } from '@/i18n/core'
 import { useI18n } from '@/i18n'
 import {
-  ArrowLeft, ChevronRight, Download, File as FileIcon, Folder, FolderOpen, FolderPlus, Globe,
+  ArrowLeft, ArrowUp, ChevronRight, Download, File as FileIcon, Folder, FolderOpen, FolderPlus, Globe, Home,
   LoaderCircle, RefreshCw, Trash2, Upload, X,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, ReactNode } from 'react'
 import { api, type FileEntry } from '@/lib/api'
-import { baseName, cn, homeRelative } from '@/lib/utils'
+import { baseName, cn } from '@/lib/utils'
 import { usePanel } from '@/store/panel'
 import { useWorkspace } from '@/store/workspace'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -39,6 +39,8 @@ export function FileBrowser({ root }: { root: string }) {
   const { t, formatError } = useI18n()
   const home = useWorkspace((s) => s.config?.home_dir ?? null)
   const openBrowser = usePanel((s) => s.openBrowser)
+  const [cwd, setCwd] = useState(root)
+  const [draft, setDraft] = useState(root)
   const [trees, setTrees] = useState<Record<string, FileEntry[]>>({})
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [loadingDirs, setLoadingDirs] = useState<ReadonlySet<string>>(new Set())
@@ -52,13 +54,15 @@ export function FileBrowser({ root }: { root: string }) {
   const uploadInput = useRef<HTMLInputElement>(null)
   const uploadTarget = useRef(root)
 
-  const load = useCallback(async (dir: string) => {
+  const load = useCallback(async (dir: string): Promise<string | null> => {
     setLoadingDirs((prev) => new Set(prev).add(dir))
     try {
       const listing = await api.files.list(dir)
-      setTrees((prev) => ({ ...prev, [dir]: listing.entries }))
+      setTrees((prev) => ({ ...prev, [listing.path]: listing.entries }))
+      return listing.path
     } catch (problem) {
       setError(asError(problem))
+      return null
     } finally {
       setLoadingDirs((prev) => {
         const next = new Set(prev)
@@ -71,6 +75,22 @@ export function FileBrowser({ root }: { root: string }) {
   useEffect(() => {
     void load(root)
   }, [root, load])
+
+  async function goTo(target: string) {
+    const next = target.trim()
+    if (!next) {
+      setDraft(cwd)
+      return
+    }
+    setError(null)
+    const resolved = await load(next)
+    if (resolved === null) {
+      setDraft(cwd)
+      return
+    }
+    setCwd(resolved)
+    setDraft(resolved)
+  }
 
   const dirty = editing !== null && editing.content !== editing.saved
   useEffect(() => {
@@ -99,9 +119,9 @@ export function FileBrowser({ root }: { root: string }) {
 
   function refresh() {
     setError(null)
-    void load(root)
+    void load(cwd)
     for (const dir of expanded) {
-      if (dir !== root) void load(dir)
+      if (dir !== cwd) void load(dir)
     }
   }
 
@@ -160,7 +180,7 @@ export function FileBrowser({ root }: { root: string }) {
       setError(asError(problem))
     } finally {
       setUploadingTo(null)
-      if (dir !== root) expand(dir)
+      if (dir !== cwd) expand(dir)
       await load(dir)
     }
   }
@@ -331,13 +351,41 @@ export function FileBrowser({ root }: { root: string }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-10 shrink-0 items-center gap-1 border-b border-rule/70 px-2">
-        <span className="min-w-0 flex-1 truncate px-1 font-mono text-[11px] text-ink-faint" title={root}>
-          {homeRelative(root, home)}
-        </span>
-        <Button size="iconSm" variant="quiet" className="hover:bg-rule/70" aria-label={t('uploadFiles')} title={t('uploadFiles')} onClick={() => chooseUpload(root)} disabled={uploadingTo !== null}>
-          {uploadingTo === root ? <LoaderCircle size={14} className="animate-spin" /> : <Upload size={14} />}
+        <Button
+          size="iconSm" variant="quiet" className="hover:bg-rule/70"
+          aria-label={t('parentDirectory')} title={t('parentDirectory')}
+          disabled={cwd === '/'} onClick={() => void goTo(parentPath(cwd))}
+        >
+          <ArrowUp size={14} />
         </Button>
-        <Button size="iconSm" variant="quiet" className="hover:bg-rule/70" aria-label={t('newFolder')} title={t('newFolder')} onClick={() => setNewFolderIn(root)}>
+        {home && (
+          <Button
+            size="iconSm" variant="quiet" className="hover:bg-rule/70"
+            aria-label={t('homeDirectory')} title={t('homeDirectory')}
+            onClick={() => void goTo(home)}
+          >
+            <Home size={14} />
+          </Button>
+        )}
+        <Input
+          aria-label={t('currentDirectory')}
+          title={cwd}
+          value={draft}
+          spellCheck={false}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') void goTo(draft)
+            if (event.key === 'Escape') setDraft(cwd)
+          }}
+          onBlur={() => {
+            if (draft !== cwd) void goTo(draft)
+          }}
+          className="h-7 min-w-0 flex-1 px-1.5 font-mono text-[11px]"
+        />
+        <Button size="iconSm" variant="quiet" className="hover:bg-rule/70" aria-label={t('uploadFiles')} title={t('uploadFiles')} onClick={() => chooseUpload(cwd)} disabled={uploadingTo !== null}>
+          {uploadingTo === cwd ? <LoaderCircle size={14} className="animate-spin" /> : <Upload size={14} />}
+        </Button>
+        <Button size="iconSm" variant="quiet" className="hover:bg-rule/70" aria-label={t('newFolder')} title={t('newFolder')} onClick={() => setNewFolderIn(cwd)}>
           <FolderPlus size={14} />
         </Button>
         <Button size="iconSm" variant="quiet" className="hover:bg-rule/70" aria-label={t('refreshFiles')} title={t('refreshFiles')} onClick={refresh}>
@@ -346,7 +394,7 @@ export function FileBrowser({ root }: { root: string }) {
       </div>
       {banner}
       <div role="tree" aria-label={t('files')} className="min-h-0 flex-1 overflow-auto py-2">
-        {trees[root] !== undefined ? renderDir(root, 0) : (
+        {trees[cwd] !== undefined ? renderDir(cwd, 0) : (
           <div className="px-3 py-2 text-xs text-ink-faint">{t('loading')}</div>
         )}
       </div>
@@ -358,7 +406,7 @@ export function FileBrowser({ root }: { root: string }) {
           onClose={() => setNewFolderIn(null)}
           onCreated={(dir) => {
             setNewFolderIn(null)
-            if (dir !== root) expand(dir)
+            if (dir !== cwd) expand(dir)
             void load(dir)
           }}
         />
