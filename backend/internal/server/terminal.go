@@ -12,7 +12,8 @@ import (
 
 	"github.com/creack/pty"
 	"github.com/gorilla/websocket"
-	"github.com/lmy375/agent-web/agent-one"
+	"github.com/lmy375/agent-web/agent-one/chat"
+	"github.com/lmy375/agent-web/agent-one/protocol"
 )
 
 // The origin check already ran in guard, which knows about the Vite dev proxy
@@ -41,9 +42,9 @@ func (s *Server) terminalSocket(w http.ResponseWriter, r *http.Request) {
 	if cwd == "" {
 		cwd = s.cfg.RootDir
 	}
-	resolved, err := agentone.ValidateCwd(cwd)
+	resolved, err := chat.ValidateCwd(cwd)
 	if err != nil {
-		agentone.WriteError(w, err)
+		protocol.WriteError(w, err)
 		return
 	}
 	cols := intParam(r, "cols", 80, 10, 500)

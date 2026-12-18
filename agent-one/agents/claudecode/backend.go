@@ -272,19 +272,12 @@ func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 	// makes every later launch a --resume. Pinning it before the CLI has
 	// actually created the conversation would make the first launch try to
 	// resume a session that does not exist.
-	if cfg := b.deps.ModelConfig(); cfg.Active() && (rec.Options.Model == nil || *rec.Options.Model != cfg.Model) {
-		b.deps.Registry.Update(rec.ThreadID, func(r *chat.ThreadRecord) { r.Options.Model = protocol.Ptr(cfg.Model) })
+	if cfg := b.deps.ModelConfig(); cfg.Active() {
+		b.deps.PinModel(&rec, cfg.Model)
 	}
 	return b.OrCreate(rec.ThreadID, func() *session {
 		return newSession(rec.ThreadID, b.deps, b.launcher, b.selectedModel, b.deps.ModelConfig)
 	}).prompt(ctx, rec, cmd)
-}
-
-func (b *Backend) Interrupt(ctx context.Context, threadID string) error {
-	if s, ok := b.Get(threadID); ok {
-		return s.interrupt(ctx)
-	}
-	return nil
 }
 
 func (b *Backend) SetOptions(ctx context.Context, rec chat.ThreadRecord) error {
@@ -292,14 +285,6 @@ func (b *Backend) SetOptions(ctx context.Context, rec chat.ThreadRecord) error {
 		return s.applyOptions(ctx, rec)
 	}
 	return nil // A cold thread only needed the record, which the service stored.
-}
-
-func (b *Backend) Respond(_ context.Context, threadID, requestID string, d protocol.InteractionDecision) error {
-	s, ok := b.Get(threadID)
-	if !ok {
-		return protocol.Errorf(protocol.CodeInteractionNotPending, "no pending interaction %s", requestID)
-	}
-	return s.respond(requestID, d)
 }
 
 func (b *Backend) StopTask(ctx context.Context, threadID, taskID string) error {

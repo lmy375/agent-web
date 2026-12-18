@@ -22,8 +22,8 @@ type SharedSession interface {
 type Shared[T any, S SharedSession] struct {
 	deps chat.Deps
 
-	mu       sync.Mutex
-	threads  map[string]S
+	sessions *sessions[S]
+	// byNative maps a harness-native id to its thread id; guarded by sessions.mu.
 	byNative map[string]string
 
 	serverMu  sync.Mutex
@@ -33,7 +33,7 @@ type Shared[T any, S SharedSession] struct {
 
 func NewShared[T any, S SharedSession](deps chat.Deps) *Shared[T, S] {
 	return &Shared[T, S]{
-		deps: deps, threads: map[string]S{}, byNative: map[string]string{},
+		deps: deps, sessions: newSessions[S](), byNative: map[string]string{},
 	}
 }
 
@@ -70,11 +70,11 @@ func (h *Shared[T, S]) CloseServer(stop func(*T)) {
 // were still running, and lets their rows republish.
 func (h *Shared[T, S]) ServerExited(err error, fallback string) {
 	h.server.Clear()
-	h.mu.Lock()
-	threads := h.threads
-	h.threads = map[string]S{}
+	h.sessions.mu.Lock()
+	threads := h.sessions.items
+	h.sessions.items = map[string]S{}
 	h.byNative = map[string]string{}
-	h.mu.Unlock()
+	h.sessions.mu.Unlock()
 
 	message := fallback
 	if err != nil {
@@ -89,41 +89,38 @@ func (h *Shared[T, S]) ServerExited(err error, fallback string) {
 }
 
 func (h *Shared[T, S]) Thread(threadID string) (S, bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	t, ok := h.threads[threadID]
-	return t, ok
+	return h.sessions.get(threadID)
 }
 
 func (h *Shared[T, S]) AddThread(threadID, nativeID string, t S) {
-	h.mu.Lock()
-	h.threads[threadID] = t
+	h.sessions.mu.Lock()
+	h.sessions.items[threadID] = t
 	h.byNative[nativeID] = threadID
-	h.mu.Unlock()
+	h.sessions.mu.Unlock()
 }
 
 func (h *Shared[T, S]) RemoveThread(threadID, nativeID string) {
-	h.mu.Lock()
-	delete(h.threads, threadID)
+	h.sessions.mu.Lock()
+	delete(h.sessions.items, threadID)
 	delete(h.byNative, nativeID)
-	h.mu.Unlock()
+	h.sessions.mu.Unlock()
 }
 
 func (h *Shared[T, S]) Resolve(nativeID string) (string, bool) {
 	if nativeID == "" {
 		return "", false
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.sessions.mu.Lock()
+	defer h.sessions.mu.Unlock()
 	threadID, ok := h.byNative[nativeID]
 	return threadID, ok
 }
 
 func (h *Shared[T, S]) ThreadIDs() []string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	ids := make([]string, 0, len(h.threads))
-	for id := range h.threads {
+	h.sessions.mu.Lock()
+	defer h.sessions.mu.Unlock()
+	ids := make([]string, 0, len(h.sessions.items))
+	for id := range h.sessions.items {
 		ids = append(ids, id)
 	}
 	return ids

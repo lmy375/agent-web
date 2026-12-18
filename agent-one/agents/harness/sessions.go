@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -8,25 +9,25 @@ import (
 	"github.com/lmy375/agent-web/agent-one/protocol"
 )
 
-// Sessions is a thread-id keyed map of live harness sessions with the shared
+// sessions is a thread-id keyed map of live harness sessions with the shared
 // reaping and shutdown bookkeeping.
-type Sessions[S any] struct {
+type sessions[S any] struct {
 	mu    sync.Mutex
 	items map[string]S
 }
 
-func NewSessions[S any]() *Sessions[S] {
-	return &Sessions[S]{items: map[string]S{}}
+func newSessions[S any]() *sessions[S] {
+	return &sessions[S]{items: map[string]S{}}
 }
 
-func (s *Sessions[S]) Get(threadID string) (S, bool) {
+func (s *sessions[S]) get(threadID string) (S, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, ok := s.items[threadID]
 	return v, ok
 }
 
-func (s *Sessions[S]) OrCreate(threadID string, create func() S) S {
+func (s *sessions[S]) orCreate(threadID string, create func() S) S {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if v, ok := s.items[threadID]; ok {
@@ -37,7 +38,7 @@ func (s *Sessions[S]) OrCreate(threadID string, create func() S) S {
 	return v
 }
 
-func (s *Sessions[S]) Delete(threadID string) (S, bool) {
+func (s *sessions[S]) delete(threadID string) (S, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, ok := s.items[threadID]
@@ -45,7 +46,7 @@ func (s *Sessions[S]) Delete(threadID string) (S, bool) {
 	return v, ok
 }
 
-func (s *Sessions[S]) All() []S {
+func (s *sessions[S]) all() []S {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]S, 0, len(s.items))
@@ -55,8 +56,8 @@ func (s *Sessions[S]) All() []S {
 	return out
 }
 
-// TakeAll empties the set and returns the sessions it held.
-func (s *Sessions[S]) TakeAll() []S {
+// takeAll empties the set and returns the sessions it held.
+func (s *sessions[S]) takeAll() []S {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]S, 0, len(s.items))
@@ -67,9 +68,9 @@ func (s *Sessions[S]) TakeAll() []S {
 	return out
 }
 
-// Reap stops sessions that have been idle past timeout every interval until
+// reap stops sessions that have been idle past timeout every interval until
 // stop closes.
-func (s *Sessions[S]) Reap(stop <-chan struct{}, interval, timeout time.Duration, idle func(S) (time.Duration, bool), stopOne func(S)) {
+func (s *sessions[S]) reap(stop <-chan struct{}, interval, timeout time.Duration, idle func(S) (time.Duration, bool), stopOne func(S)) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -77,7 +78,7 @@ func (s *Sessions[S]) Reap(stop <-chan struct{}, interval, timeout time.Duration
 		case <-stop:
 			return
 		case <-ticker.C:
-			for _, v := range s.All() {
+			for _, v := range s.all() {
 				if d, ok := idle(v); ok && d > timeout {
 					stopOne(v)
 				}
@@ -86,16 +87,19 @@ func (s *Sessions[S]) Reap(stop <-chan struct{}, interval, timeout time.Duration
 	}
 }
 
-// SingleSession is the read-side contract of a session owned by Single.
+// SingleSession is the contract of a session owned by Single.
 type SingleSession interface {
 	RunState() protocol.ThreadRunState
 	LiveState() chat.LiveState
+	Interrupt(ctx context.Context) error
+	Respond(ctx context.Context, requestID string, decision protocol.InteractionDecision) error
 }
 
 // Single is the shared skeleton of a backend that runs one subprocess per live
-// thread: the session map, idle reaping and the read-only backend methods.
+// thread: the session map, idle reaping and the backend methods that only look
+// a live session up and delegate to it.
 type Single[S SingleSession] struct {
-	sessions *Sessions[S]
+	sessions *sessions[S]
 	stop     chan struct{}
 	stopOne  func(S)
 }
@@ -104,24 +108,22 @@ func NewSingle[S SingleSession](idleTimeout time.Duration, idle func(S) (time.Du
 	if idleTimeout == 0 {
 		idleTimeout = 15 * time.Minute
 	}
-	b := &Single[S]{sessions: NewSessions[S](), stop: make(chan struct{}), stopOne: stopOne}
-	go b.sessions.Reap(b.stop, 30*time.Second, idleTimeout, idle, stopOne)
+	b := &Single[S]{sessions: newSessions[S](), stop: make(chan struct{}), stopOne: stopOne}
+	go b.sessions.reap(b.stop, 30*time.Second, idleTimeout, idle, stopOne)
 	return b
 }
 
-func (b *Single[S]) Get(threadID string) (S, bool) { return b.sessions.Get(threadID) }
+func (b *Single[S]) Get(threadID string) (S, bool) { return b.sessions.get(threadID) }
 
 func (b *Single[S]) OrCreate(threadID string, create func() S) S {
-	return b.sessions.OrCreate(threadID, create)
+	return b.sessions.orCreate(threadID, create)
 }
 
 // Stop removes one session and stops the process it held.
-func (b *Single[S]) Stop(threadID string) bool {
-	s, ok := b.sessions.Delete(threadID)
-	if ok {
+func (b *Single[S]) Stop(threadID string) {
+	if s, ok := b.sessions.delete(threadID); ok {
 		b.stopOne(s)
 	}
-	return ok
 }
 
 func (b *Single[S]) RunState(threadID string) protocol.ThreadRunState {
@@ -138,9 +140,26 @@ func (b *Single[S]) LiveState(threadID string) chat.LiveState {
 	return chat.LiveState{}
 }
 
+// Interrupt stops a running turn on a live session; a thread with no process
+// has nothing to interrupt.
+func (b *Single[S]) Interrupt(ctx context.Context, threadID string) error {
+	if s, ok := b.Get(threadID); ok {
+		return s.Interrupt(ctx)
+	}
+	return nil
+}
+
+func (b *Single[S]) Respond(ctx context.Context, threadID, requestID string, decision protocol.InteractionDecision) error {
+	s, ok := b.Get(threadID)
+	if !ok {
+		return protocol.Errorf(protocol.CodeInteractionNotPending, "no pending interaction %s", requestID)
+	}
+	return s.Respond(ctx, requestID, decision)
+}
+
 func (b *Single[S]) Close() {
 	close(b.stop)
-	for _, s := range b.sessions.TakeAll() {
+	for _, s := range b.sessions.takeAll() {
 		b.stopOne(s)
 	}
 }

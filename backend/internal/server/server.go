@@ -15,20 +15,21 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lmy375/agent-web/agent-one"
+	"github.com/lmy375/agent-web/agent-one/chat"
 	"github.com/lmy375/agent-web/agent-one/fsx"
+	"github.com/lmy375/agent-web/agent-one/protocol"
 	"github.com/lmy375/agent-web/backend/internal/config"
 	"github.com/lmy375/agent-web/backend/internal/webui"
 )
 
 type Server struct {
 	cfg     config.Config
-	svc     *agentone.Service
+	svc     *chat.Service
 	auth    *Authenticator
 	handler http.Handler
 }
 
-func New(cfg config.Config, svc *agentone.Service) *Server {
+func New(cfg config.Config, svc *chat.Service) *Server {
 	s := &Server{cfg: cfg, svc: svc, auth: NewAuthenticator(cfg.Password, cfg.DataDir, cfg.AuthTTLS)}
 	s.handler = s.routes()
 	return s
@@ -83,11 +84,11 @@ func (s *Server) routes() http.Handler {
 func (s *Server) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !OriginAllowed(r, s.cfg.AllowedOrigins, s.cfg.IsLoopback()) {
-			agentone.WriteError(w, agentone.Errorf(agentone.CodeUnauthorized, "origin not allowed"))
+			protocol.WriteError(w, protocol.Errorf(protocol.CodeUnauthorized, "origin not allowed"))
 			return
 		}
 		if !strings.HasPrefix(r.URL.Path, "/api/auth/") && !s.auth.SignedIn(r) {
-			agentone.WriteError(w, agentone.Errorf(agentone.CodeUnauthorized, "sign in first"))
+			protocol.WriteError(w, protocol.Errorf(protocol.CodeUnauthorized, "sign in first"))
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -143,7 +144,7 @@ func readJSON(r *http.Request, into any) error {
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(into); err != nil {
-		return agentone.Errorf(agentone.CodeBadRequest, "malformed body: %v", err)
+		return protocol.Errorf(protocol.CodeBadRequest, "malformed body: %v", err)
 	}
 	return nil
 }
@@ -182,7 +183,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		Password string `json:"password"`
 	}
 	if err := readJSON(r, &body); err != nil {
-		agentone.WriteError(w, err)
+		protocol.WriteError(w, err)
 		return
 	}
 	if !s.auth.Enabled {
@@ -192,12 +193,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	ip := ClientIP(r)
 	if wait := s.auth.RetryAfter(ip); wait > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(wait))
-		agentone.WriteError(w, agentone.Errorf(agentone.CodeUnauthorized, "too many attempts; retry in %ds", wait))
+		protocol.WriteError(w, protocol.Errorf(protocol.CodeUnauthorized, "too many attempts; retry in %ds", wait))
 		return
 	}
 	if !s.auth.VerifyPassword(body.Password) {
 		s.auth.RecordFailure(ip)
-		agentone.WriteError(w, agentone.Errorf(agentone.CodeUnauthorized, "wrong password"))
+		protocol.WriteError(w, protocol.Errorf(protocol.CodeUnauthorized, "wrong password"))
 		return
 	}
 	s.auth.ResetFailures(ip)
@@ -225,7 +226,7 @@ func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) getSettings(w http.ResponseWriter, _ *http.Request) {
 	settings, err := s.svc.Settings()
 	if err != nil {
-		agentone.WriteError(w, err)
+		protocol.WriteError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, settings)
@@ -234,14 +235,14 @@ func (s *Server) getSettings(w http.ResponseWriter, _ *http.Request) {
 // putSettings replaces the whole settings resource, so the client always sends
 // both fields and a partial body is a mistake rather than a merge.
 func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
-	var settings agentone.WorkspaceSettings
+	var settings protocol.WorkspaceSettings
 	if err := readJSON(r, &settings); err != nil {
-		agentone.WriteError(w, err)
+		protocol.WriteError(w, err)
 		return
 	}
 	saved, err := s.svc.SaveSettings(settings)
 	if err != nil {
-		agentone.WriteError(w, err)
+		protocol.WriteError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, saved)
@@ -250,14 +251,14 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 // fetchModels asks the endpoint whose URL and key are in the body for its
 // model list, so the settings page can offer it before anything is saved.
 func (s *Server) fetchModels(w http.ResponseWriter, r *http.Request) {
-	var cfg agentone.ModelConfig
+	var cfg protocol.ModelConfig
 	if err := readJSON(r, &cfg); err != nil {
-		agentone.WriteError(w, err)
+		protocol.WriteError(w, err)
 		return
 	}
 	models, err := s.svc.FetchModels(r.Context(), cfg)
 	if err != nil {
-		agentone.WriteError(w, err)
+		protocol.WriteError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, models)
@@ -267,22 +268,28 @@ func (s *Server) listAgents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.svc.DescribeAgents(r.Context()))
 }
 
+type dirsResponse struct {
+	Path   string      `json:"path"`
+	Parent string      `json:"parent"`
+	Dirs   []fsx.Entry `json:"dirs"`
+}
+
 func (s *Server) listDirs(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Query().Get("path")
 	if path == "" {
 		path = s.cfg.RootDir
 	}
-	resolved, err := agentone.ValidateCwd(path)
+	resolved, err := chat.ValidateCwd(path)
 	if err != nil {
-		agentone.WriteError(w, err)
+		protocol.WriteError(w, err)
 		return
 	}
 	dirs, err := fsx.ListDirs(resolved)
 	if err != nil {
-		agentone.WriteError(w, agentone.Errorf(agentone.CodeCwdInvalid, "cannot read %s", resolved))
+		protocol.WriteError(w, protocol.Errorf(protocol.CodeCwdInvalid, "cannot read %s", resolved))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"path": resolved, "parent": filepath.Dir(resolved), "dirs": dirs})
+	writeJSON(w, http.StatusOK, dirsResponse{Path: resolved, Parent: filepath.Dir(resolved), Dirs: dirs})
 }
 
 // --- threads ---
@@ -290,21 +297,21 @@ func (s *Server) listDirs(w http.ResponseWriter, r *http.Request) {
 func (s *Server) listThreads(w http.ResponseWriter, r *http.Request) {
 	list, err := s.svc.ListThreads(r.URL.Query().Get("cursor"), intParam(r, "limit", 50, 1, 200))
 	if err != nil {
-		agentone.WriteError(w, err)
+		protocol.WriteError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
 }
 
 func (s *Server) createThread(w http.ResponseWriter, r *http.Request) {
-	var body agentone.CreateThreadRequest
+	var body protocol.CreateThreadRequest
 	if err := readJSON(r, &body); err != nil {
-		agentone.WriteError(w, err)
+		protocol.WriteError(w, err)
 		return
 	}
 	summary, err := s.svc.CreateThread(r.Context(), body)
 	if err != nil {
-		agentone.WriteError(w, err)
+		protocol.WriteError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, summary)
@@ -313,21 +320,21 @@ func (s *Server) createThread(w http.ResponseWriter, r *http.Request) {
 func (s *Server) getThread(w http.ResponseWriter, r *http.Request) {
 	detail, err := s.svc.GetThread(r.PathValue("id"))
 	if err != nil {
-		agentone.WriteError(w, err)
+		protocol.WriteError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, detail)
 }
 
 func (s *Server) updateThread(w http.ResponseWriter, r *http.Request) {
-	var body agentone.UpdateThreadRequest
+	var body protocol.UpdateThreadRequest
 	if err := readJSON(r, &body); err != nil {
-		agentone.WriteError(w, err)
+		protocol.WriteError(w, err)
 		return
 	}
 	summary, err := s.svc.UpdateThread(r.PathValue("id"), body)
 	if err != nil {
-		agentone.WriteError(w, err)
+		protocol.WriteError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, summary)
@@ -335,7 +342,7 @@ func (s *Server) updateThread(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deleteThread(w http.ResponseWriter, r *http.Request) {
 	if err := s.svc.DeleteThread(r.Context(), r.PathValue("id")); err != nil {
-		agentone.WriteError(w, err)
+		protocol.WriteError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -345,20 +352,20 @@ func (s *Server) transcript(w http.ResponseWriter, r *http.Request) {
 	page, err := s.svc.Transcript(r.Context(), r.PathValue("id"),
 		r.URL.Query().Get("before"), intParam(r, "limit", 200, 1, 1000))
 	if err != nil {
-		agentone.WriteError(w, err)
+		protocol.WriteError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, page)
 }
 
 func (s *Server) postInput(w http.ResponseWriter, r *http.Request) {
-	var cmd agentone.ClientCommand
+	var cmd protocol.ClientCommand
 	if err := readJSON(r, &cmd); err != nil {
-		agentone.WriteError(w, err)
+		protocol.WriteError(w, err)
 		return
 	}
 	if err := s.svc.Handle(r.Context(), r.PathValue("id"), cmd); err != nil {
-		agentone.WriteError(w, err)
+		protocol.WriteError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -367,12 +374,12 @@ func (s *Server) postInput(w http.ResponseWriter, r *http.Request) {
 func (s *Server) searchFiles(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query().Get("q")
 	if query == "" {
-		agentone.WriteError(w, agentone.Errorf(agentone.CodeBadRequest, "q is required"))
+		protocol.WriteError(w, protocol.Errorf(protocol.CodeBadRequest, "q is required"))
 		return
 	}
 	result, err := s.svc.SearchFiles(r.PathValue("id"), query, intParam(r, "limit", 20, 1, 100))
 	if err != nil {
-		agentone.WriteError(w, err)
+		protocol.WriteError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
@@ -383,7 +390,7 @@ func (s *Server) searchFiles(w http.ResponseWriter, r *http.Request) {
 func (s *Server) threadEvents(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if _, err := s.svc.GetThread(id); err != nil {
-		agentone.WriteError(w, err)
+		protocol.WriteError(w, err)
 		return
 	}
 	streamEvents(w, r, s.svc.Hub(), id)
@@ -392,5 +399,5 @@ func (s *Server) threadEvents(w http.ResponseWriter, r *http.Request) {
 // directoryEvents is the sidebar's stream: thread_updated and thread_deleted for
 // every thread at once, so a browser does not have to poll the directory.
 func (s *Server) directoryEvents(w http.ResponseWriter, r *http.Request) {
-	streamEvents(w, r, s.svc.Hub(), agentone.GlobalStream)
+	streamEvents(w, r, s.svc.Hub(), chat.GlobalStream)
 }

@@ -2,7 +2,7 @@ import { asDisplayError, type DisplayError } from '@/i18n/core'
 import { useI18n } from '@/i18n'
 import {
   ArrowUp, ChevronRight, Download, File as FileIcon, Folder, FolderOpen, FolderPlus, Globe, Home,
-  LoaderCircle, RefreshCw, Trash2, Upload, X,
+  LoaderCircle, RefreshCw, Trash2, Upload,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, ReactNode } from 'react'
@@ -13,6 +13,7 @@ import { usePanel } from '@/store/panel'
 import { useWorkspace } from '@/store/workspace'
 import { ConfirmDialog } from './ConfirmDialog'
 import { FileEditor } from './FileEditor'
+import { InlineError } from './InlineError'
 import { NewFolderDialog } from './NewFolderDialog'
 import { Button } from './ui/button'
 import { Input } from './ui/field'
@@ -24,7 +25,7 @@ function parentPath(path: string): string {
 
 /** A lazily loaded file tree rooted at the active thread's directory. */
 export function FileBrowser({ root }: { root: string }) {
-  const { t, formatError } = useI18n()
+  const { t } = useI18n()
   const home = useWorkspace((s) => s.config?.home_dir ?? null)
   const openBrowser = usePanel((s) => s.openBrowser)
   const [cwd, setCwd] = useState(root)
@@ -158,14 +159,7 @@ export function FileBrowser({ root }: { root: string }) {
     return <FileEditor path={editingPath} onClose={() => setEditingPath(null)} />
   }
 
-  const banner = error && (
-    <div className="mx-3 mt-2 flex items-start gap-2 rounded-md border border-failed/30 bg-failed/[0.06] px-2.5 py-1.5 text-xs text-failed">
-      <span className="min-w-0 flex-1 break-words">{formatError(error)}</span>
-      <button type="button" onClick={() => setError(null)} aria-label={t('dismiss')} className="shrink-0 opacity-70 hover:opacity-100">
-        <X size={13} />
-      </button>
-    </div>
-  )
+  const banner = error && <InlineError error={error} onDismiss={() => setError(null)} />
 
   function renderDir(dir: string, depth: number): ReactNode {
     const entries = trees[dir]

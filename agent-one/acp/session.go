@@ -9,17 +9,16 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/lmy375/agent-web/agent-one"
 	"github.com/lmy375/agent-web/agent-one/protocol"
 )
 
 type session struct {
 	bridge   *bridge
 	threadID string
-	kind     agentone.AgentKind
+	kind     protocol.AgentKind
 	cwd      string
 
-	events <-chan agentone.ServerEvent
+	events <-chan protocol.ServerEvent
 	unsub  func()
 	closed chan struct{}
 	once   sync.Once
@@ -46,7 +45,7 @@ type turn struct {
 	outputs         map[string]*strings.Builder
 }
 
-func newSession(b *bridge, threadID string, kind agentone.AgentKind, cwd string) *session {
+func newSession(b *bridge, threadID string, kind protocol.AgentKind, cwd string) *session {
 	return &session{
 		bridge:   b,
 		threadID: threadID,
@@ -84,24 +83,24 @@ func (s *session) loop() {
 	}
 }
 
-func isSessionUpdateEvent(event agentone.ServerEvent) bool {
+func isSessionUpdateEvent(event protocol.ServerEvent) bool {
 	switch event.(type) {
-	case agentone.AgentMessageChunkEvent, agentone.AgentThoughtChunkEvent,
-		agentone.UserMessageChunkEvent, agentone.ToolCallEvent,
-		agentone.ToolCallUpdateEvent, agentone.ToolResultEvent:
+	case protocol.AgentMessageChunkEvent, protocol.AgentThoughtChunkEvent,
+		protocol.UserMessageChunkEvent, protocol.ToolCallEvent,
+		protocol.ToolCallUpdateEvent, protocol.ToolResultEvent:
 		return true
 	}
 	return false
 }
 
-func (s *session) handleEvent(event agentone.ServerEvent) {
+func (s *session) handleEvent(event protocol.ServerEvent) {
 	if event == nil {
 		return
 	}
 	if !isSessionUpdateEvent(event) {
 		s.bridge.notifyExtension(s.threadID, event)
 	}
-	if updated, ok := event.(agentone.ThreadUpdatedEvent); ok {
+	if updated, ok := event.(protocol.ThreadUpdatedEvent); ok {
 		s.handleThreadUpdated(updated)
 		return
 	}
@@ -112,49 +111,49 @@ func (s *session) handleEvent(event agentone.ServerEvent) {
 		return
 	}
 	switch e := event.(type) {
-	case agentone.AgentMessageChunkEvent:
+	case protocol.AgentMessageChunkEvent:
 		if id := e.Meta.One().MessageID; id != "" {
 			current.deltasByMessage[id] = true
 		}
 		s.bridge.notifyEvent(s.threadID, e)
-	case agentone.AgentThoughtChunkEvent:
+	case protocol.AgentThoughtChunkEvent:
 		if id := e.Meta.One().MessageID; id != "" {
 			current.deltasByMessage[id] = true
 		}
 		s.bridge.notifyEvent(s.threadID, e)
-	case agentone.UserMessageChunkEvent:
+	case protocol.UserMessageChunkEvent:
 		s.bridge.notifyEvent(s.threadID, e)
-	case agentone.UserMessageEvent:
+	case protocol.UserMessageEvent:
 		s.emitUserMessage(e)
-	case agentone.AssistantMessageEvent:
+	case protocol.AssistantMessageEvent:
 		if current.deltasByMessage[e.MessageID] {
 			return
 		}
-		s.expandAssistantMessage(current, e)
-	case agentone.ToolCallEvent:
+		s.expandAssistantBlocks(e.MessageID, e.Blocks, e.ParentToolUseID, current.tools)
+	case protocol.ToolCallEvent:
 		current.tools[e.ToolCallID] = true
 		s.bridge.notifyEvent(s.threadID, e)
-	case agentone.ToolCallUpdateEvent:
+	case protocol.ToolCallUpdateEvent:
 		s.handleToolCallUpdate(current, e)
-	case agentone.ToolResultEvent:
+	case protocol.ToolResultEvent:
 		s.bridge.notifyEvent(s.threadID, e)
-	case agentone.InteractionRequestEvent:
+	case protocol.InteractionRequestEvent:
 		go s.answerInteraction(current, e.Request)
-	case agentone.ErrorEvent:
+	case protocol.ErrorEvent:
 		current.lastError = e.Message
 		if e.Fatal {
 			current.finish("", errors.New(e.Message))
 		}
-	case agentone.TurnFinishedEvent:
+	case protocol.TurnFinishedEvent:
 		if e.ClientMessageID != current.clientMessageID {
 			return
 		}
 		switch e.Summary.Status {
-		case agentone.TurnCompleted:
+		case protocol.TurnCompleted:
 			current.finish("end_turn", nil)
-		case agentone.TurnInterrupted:
+		case protocol.TurnInterrupted:
 			current.finish("cancelled", nil)
-		case agentone.TurnFailed:
+		case protocol.TurnFailed:
 			if current.cancelled.Load() {
 				current.finish("cancelled", nil)
 				return
@@ -168,43 +167,39 @@ func (s *session) handleEvent(event agentone.ServerEvent) {
 	}
 }
 
-func (s *session) emitUserMessage(e agentone.UserMessageEvent) {
-	for _, chunk := range agentone.UserMessageChunks(s.threadID, e.MessageID, e.Blocks, e.ClientMessageID, e.ParentToolUseID) {
+func (s *session) emitUserMessage(e protocol.UserMessageEvent) {
+	for _, chunk := range protocol.UserMessageChunks(s.threadID, e.MessageID, e.Blocks, e.ClientMessageID, e.ParentToolUseID) {
 		s.bridge.notifyEvent(s.threadID, chunk)
 	}
 }
 
-func (s *session) expandAssistantMessage(current *turn, e agentone.AssistantMessageEvent) {
-	s.expandAssistantBlocks(e.MessageID, e.Blocks, e.ParentToolUseID, current.tools)
-}
-
-func (s *session) expandAssistantBlocks(messageID string, blocks []agentone.ContentBlock, parent *string, tools map[string]bool) {
+func (s *session) expandAssistantBlocks(messageID string, blocks []protocol.ContentBlock, parent *string, tools map[string]bool) {
 	for index, block := range blocks {
 		switch b := block.(type) {
-		case agentone.TextBlock:
+		case protocol.TextBlock:
 			if b.Text != "" {
-				s.bridge.notifyEvent(s.threadID, agentone.AgentMessageChunk(s.threadID, messageID, index, b.Text, parent))
+				s.bridge.notifyEvent(s.threadID, protocol.AgentMessageChunk(s.threadID, messageID, index, b.Text, parent))
 			}
-		case agentone.ThinkingBlock:
+		case protocol.ThinkingBlock:
 			if b.Text != "" {
-				s.bridge.notifyEvent(s.threadID, agentone.AgentThoughtChunk(s.threadID, messageID, index, b.Text, parent))
+				s.bridge.notifyEvent(s.threadID, protocol.AgentThoughtChunk(s.threadID, messageID, index, b.Text, parent))
 			}
-		case agentone.ToolUseBlock:
+		case protocol.ToolUseBlock:
 			if tools != nil {
 				if tools[b.ID] {
 					continue
 				}
 				tools[b.ID] = true
 			}
-			call := agentone.ToolCall(s.threadID, messageID, index, b.ID, b.Name, b.ToolKind, parent)
-			call.Status = agentone.ToolCallCompleted
+			call := protocol.ToolCall(s.threadID, messageID, index, b.ID, b.Name, b.ToolKind, parent)
+			call.Status = protocol.ToolCallCompleted
 			call.RawInput = rawJSONObject(b.Input)
 			s.bridge.notifyEvent(s.threadID, call)
 		}
 	}
 }
 
-func (s *session) handleToolCallUpdate(current *turn, e agentone.ToolCallUpdateEvent) {
+func (s *session) handleToolCallUpdate(current *turn, e protocol.ToolCallUpdateEvent) {
 	if delta := e.Meta.One().OutputDelta; delta != "" {
 		builder := current.outputs[e.ToolCallID]
 		if builder == nil {
@@ -212,13 +207,13 @@ func (s *session) handleToolCallUpdate(current *turn, e agentone.ToolCallUpdateE
 			current.outputs[e.ToolCallID] = builder
 		}
 		builder.WriteString(delta)
-		block := agentone.UpdateContent{Type: "text", Text: builder.String()}
-		e.Content = []agentone.ToolCallContent{{Type: "content", Content: &block}}
+		block := protocol.UpdateContent{Type: "text", Text: builder.String()}
+		e.Content = []protocol.ToolCallContent{{Type: "content", Content: &block}}
 	}
 	s.bridge.notifyEvent(s.threadID, e)
 }
 
-func (s *session) handleThreadUpdated(updated agentone.ThreadUpdatedEvent) {
+func (s *session) handleThreadUpdated(updated protocol.ThreadUpdatedEvent) {
 	summary := updated.Summary
 	if summary.Title == nil {
 		return
@@ -275,7 +270,7 @@ func (s *session) cancel() {
 	if current != nil {
 		current.cancelled.Store(true)
 		go func() {
-			_ = s.bridge.svc.Handle(s.bridge.ctx, s.threadID, agentone.ClientCommand{Type: agentone.CmdInterrupt})
+			_ = s.bridge.svc.Handle(s.bridge.ctx, s.threadID, protocol.ClientCommand{Type: protocol.CmdInterrupt})
 		}()
 	}
 }
@@ -293,11 +288,11 @@ func (b *bridge) handlePrompt(ctx context.Context, raw json.RawMessage) (any, fu
 	if err != nil {
 		return nil, nil, invalidParams(err)
 	}
-	cmd.Type = agentone.CmdPrompt
+	cmd.Type = protocol.CmdPrompt
 	cmd.ClientMessageID = protocol.NewID()
 	current := s.beginTurn(cmd.ClientMessageID)
 	if current == nil {
-		return nil, nil, rpcErrorFrom(agentone.Errorf(agentone.CodeThreadBusy, "session is already running a turn"))
+		return nil, nil, rpcErrorFrom(protocol.Errorf(protocol.CodeThreadBusy, "session is already running a turn"))
 	}
 	if err := b.svc.Handle(b.ctx, s.threadID, cmd); err != nil {
 		s.clearTurn(current)
@@ -318,8 +313,8 @@ func (b *bridge) handlePrompt(ctx context.Context, raw json.RawMessage) (any, fu
 	}
 }
 
-func promptCommand(blocks []contentBlock) (agentone.ClientCommand, error) {
-	var cmd agentone.ClientCommand
+func promptCommand(blocks []contentBlock) (protocol.ClientCommand, error) {
+	var cmd protocol.ClientCommand
 	var texts []string
 	for _, block := range blocks {
 		switch block.Type {
@@ -331,7 +326,7 @@ func promptCommand(blocks []contentBlock) (agentone.ClientCommand, error) {
 			if block.Data == "" || block.MimeType == "" {
 				return cmd, fmt.Errorf("image content block needs data and mimeType")
 			}
-			cmd.Images = append(cmd.Images, agentone.ImageBlock{
+			cmd.Images = append(cmd.Images, protocol.ImageBlock{
 				Type: "image", MediaType: block.MimeType, DataBase64: block.Data,
 			})
 		case "resource":
@@ -342,7 +337,7 @@ func promptCommand(blocks []contentBlock) (agentone.ClientCommand, error) {
 			case block.Resource.Text != "":
 				texts = append(texts, block.Resource.Text)
 			case strings.HasPrefix(block.Resource.MimeType, "image/") && block.Resource.Blob != "":
-				cmd.Images = append(cmd.Images, agentone.ImageBlock{
+				cmd.Images = append(cmd.Images, protocol.ImageBlock{
 					Type: "image", MediaType: block.Resource.MimeType, DataBase64: block.Resource.Blob,
 				})
 			case block.Resource.Blob != "":

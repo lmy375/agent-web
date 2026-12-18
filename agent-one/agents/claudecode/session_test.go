@@ -22,7 +22,7 @@ func testSession(t *testing.T) (*session, *[]protocol.ServerEvent) {
 		Publish:  func(e protocol.ServerEvent) { published = append(published, e) },
 		Registry: registry,
 	}
-	s := newSession("claude_code:thread", deps, nil, func(_, current string) string { return current }, nil)
+	s := newSession("claude_code:thread", deps, nil, func(_, current string) string { return current }, deps.ModelConfig)
 	return s, &published
 }
 

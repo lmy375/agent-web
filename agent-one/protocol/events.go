@@ -211,100 +211,67 @@ type ToolCallContent struct {
 type ToolCallStatus string
 
 const (
-	ToolCallPending    ToolCallStatus = "pending"
-	ToolCallInProgress ToolCallStatus = "in_progress"
-	ToolCallCompleted  ToolCallStatus = "completed"
-	ToolCallFailed     ToolCallStatus = "failed"
+	ToolCallPending   ToolCallStatus = "pending"
+	ToolCallCompleted ToolCallStatus = "completed"
+	ToolCallFailed    ToolCallStatus = "failed"
 )
 
-// AgentMessageChunkEvent is one text chunk of an assistant message. The
-// message id and block position ACP omits travel in _meta.agent-one.
-type AgentMessageChunkEvent struct {
+// chunk is the shared shape of the streaming chunk events: one content block
+// plus the agent-one _meta carrying its message id, block index and parent
+// tool call. ACP omits those, so they travel in _meta.agent-one.
+type chunk struct {
 	EventBase
 	Content UpdateContent `json:"content"`
 	Meta    *Meta         `json:"_meta,omitempty"`
 }
 
-func AgentMessageChunk(threadID, messageID string, index int, text string, parent *string) AgentMessageChunkEvent {
-	return AgentMessageChunkEvent{
-		EventBase: newBase("agent_message_chunk", threadID),
-		Content:   UpdateContent{Type: "text", Text: text},
+func newChunk(kind, threadID, messageID string, index int, content UpdateContent, parent *string) chunk {
+	return chunk{
+		EventBase: newBase(kind, threadID),
+		Content:   content,
 		Meta: agentOneMeta(AgentOneMeta{
 			MessageID:       messageID,
 			BlockIndex:      &index,
 			ParentToolUseID: parent,
 		}),
 	}
+}
+
+// AgentMessageChunkEvent is one text chunk of an assistant message.
+type AgentMessageChunkEvent chunk
+
+func AgentMessageChunk(threadID, messageID string, index int, text string, parent *string) AgentMessageChunkEvent {
+	return AgentMessageChunkEvent(newChunk("agent_message_chunk", threadID, messageID, index, UpdateContent{Type: "text", Text: text}, parent))
 }
 
 // AgentThoughtChunkEvent is one reasoning chunk, in ACP's agent_thought_chunk
 // shape.
-type AgentThoughtChunkEvent struct {
-	EventBase
-	Content UpdateContent `json:"content"`
-	Meta    *Meta         `json:"_meta,omitempty"`
-}
+type AgentThoughtChunkEvent chunk
 
 func AgentThoughtChunk(threadID, messageID string, index int, text string, parent *string) AgentThoughtChunkEvent {
-	return AgentThoughtChunkEvent{
-		EventBase: newBase("agent_thought_chunk", threadID),
-		Content:   UpdateContent{Type: "text", Text: text},
-		Meta: agentOneMeta(AgentOneMeta{
-			MessageID:       messageID,
-			BlockIndex:      &index,
-			ParentToolUseID: parent,
-		}),
-	}
+	return AgentThoughtChunkEvent(newChunk("agent_thought_chunk", threadID, messageID, index, UpdateContent{Type: "text", Text: text}, parent))
 }
 
 // UserMessageChunkEvent echoes one block of a user prompt in ACP's
 // user_message_chunk shape; the message id and client id live in _meta.
-type UserMessageChunkEvent struct {
-	EventBase
-	Content UpdateContent `json:"content"`
-	Meta    *Meta         `json:"_meta,omitempty"`
-}
+type UserMessageChunkEvent chunk
 
 func UserMessageChunks(threadID, messageID string, blocks []UserBlock, clientMessageID, parent *string) []UserMessageChunkEvent {
 	out := make([]UserMessageChunkEvent, 0, len(blocks))
 	for i, block := range blocks {
-		var content UpdateContent
-		switch b := block.(type) {
-		case TextBlock:
-			content = UpdateContent{Type: "text", Text: b.Text}
-		case ImageBlock:
-			content = UpdateContent{Type: "image", Data: b.DataBase64, MimeType: b.MediaType}
-		default:
+		content, ok := blockContent(block)
+		if !ok {
 			continue
 		}
-		index := i
-		out = append(out, UserMessageChunkEvent{
-			EventBase: newBase("user_message_chunk", threadID),
-			Content:   content,
-			Meta: agentOneMeta(AgentOneMeta{
-				MessageID:       messageID,
-				BlockIndex:      &index,
-				ParentToolUseID: parent,
-				ClientMessageID: clientMessageID,
-			}),
-		})
+		event := UserMessageChunkEvent(newChunk("user_message_chunk", threadID, messageID, i, content, parent))
+		event.Meta.AgentOne.ClientMessageID = clientMessageID
+		out = append(out, event)
 	}
 	return out
 }
 
 // ToolCallPayload is the ACP tool_call / tool_call_update payload.
 type ToolCallPayload struct {
-	ToolCallID string            `json:"toolCallId"`
-	Title      string            `json:"title"`
-	Kind       string            `json:"kind,omitempty"`
-	Status     ToolCallStatus    `json:"status,omitempty"`
-	Content    []ToolCallContent `json:"content,omitempty"`
-	RawInput   json.RawMessage   `json:"rawInput,omitempty"`
-	RawOutput  json.RawMessage   `json:"rawOutput,omitempty"`
-	Meta       *Meta             `json:"_meta,omitempty"`
-}
-
-type ToolCallUpdatePayload struct {
 	ToolCallID string            `json:"toolCallId"`
 	Title      *string           `json:"title,omitempty"`
 	Kind       string            `json:"kind,omitempty"`
@@ -326,7 +293,7 @@ func ToolCall(threadID, messageID string, index int, toolCallID, title string, k
 		EventBase: newBase("tool_call", threadID),
 		ToolCallPayload: ToolCallPayload{
 			ToolCallID: toolCallID,
-			Title:      title,
+			Title:      Ptr(title),
 			Kind:       ACPToolKind(kind),
 			Status:     ToolCallPending,
 			Meta: agentOneMeta(AgentOneMeta{
@@ -345,13 +312,13 @@ func ToolCall(threadID, messageID string, index int, toolCallID, title string, k
 // never emit a partial-argument update.
 type ToolCallUpdateEvent struct {
 	EventBase
-	ToolCallUpdatePayload
+	ToolCallPayload
 }
 
 func ToolCallInputDelta(threadID, toolCallID, partialJSON string) ToolCallUpdateEvent {
 	return ToolCallUpdateEvent{
 		EventBase: newBase("tool_call_update", threadID),
-		ToolCallUpdatePayload: ToolCallUpdatePayload{
+		ToolCallPayload: ToolCallPayload{
 			ToolCallID: toolCallID,
 			Meta:       agentOneMeta(AgentOneMeta{PartialJSONDelta: partialJSON}),
 		},
@@ -361,7 +328,7 @@ func ToolCallInputDelta(threadID, toolCallID, partialJSON string) ToolCallUpdate
 func ToolCallInput(threadID, toolCallID string, input json.RawMessage) ToolCallUpdateEvent {
 	return ToolCallUpdateEvent{
 		EventBase: newBase("tool_call_update", threadID),
-		ToolCallUpdatePayload: ToolCallUpdatePayload{
+		ToolCallPayload: ToolCallPayload{
 			ToolCallID: toolCallID,
 			RawInput:   input,
 		},
@@ -371,7 +338,7 @@ func ToolCallInput(threadID, toolCallID string, input json.RawMessage) ToolCallU
 func ToolCallOutputDelta(threadID, toolCallID, text string) ToolCallUpdateEvent {
 	return ToolCallUpdateEvent{
 		EventBase: newBase("tool_call_update", threadID),
-		ToolCallUpdatePayload: ToolCallUpdatePayload{
+		ToolCallPayload: ToolCallPayload{
 			ToolCallID: toolCallID,
 			Meta:       agentOneMeta(AgentOneMeta{OutputDelta: text}),
 		},
@@ -382,7 +349,7 @@ func ToolCallOutputDelta(threadID, toolCallID, text string) ToolCallUpdateEvent 
 // also the transcript entry persisted for a finished tool call.
 type ToolResultEvent struct {
 	EventBase
-	ToolCallUpdatePayload
+	ToolCallPayload
 }
 
 func (ToolResultEvent) transcriptEntry() {}
@@ -394,7 +361,7 @@ func ToolCallResult(threadID, toolCallID string, content []ContentBlock, isError
 	}
 	return ToolResultEvent{
 		EventBase: newBase("tool_call_update", threadID),
-		ToolCallUpdatePayload: ToolCallUpdatePayload{
+		ToolCallPayload: ToolCallPayload{
 			ToolCallID: toolCallID,
 			Status:     status,
 			Content:    toolCallContents(content),
@@ -402,22 +369,26 @@ func ToolCallResult(threadID, toolCallID string, content []ContentBlock, isError
 	}
 }
 
+func blockContent(block ContentBlock) (UpdateContent, bool) {
+	switch b := block.(type) {
+	case TextBlock:
+		return UpdateContent{Type: "text", Text: b.Text}, true
+	case ThinkingBlock:
+		return UpdateContent{Type: "text", Text: b.Text}, true
+	case ImageBlock:
+		return UpdateContent{Type: "image", Data: b.DataBase64, MimeType: b.MediaType}, true
+	}
+	return UpdateContent{}, false
+}
+
 func toolCallContents(blocks []ContentBlock) []ToolCallContent {
 	out := make([]ToolCallContent, 0, len(blocks))
 	for _, block := range blocks {
-		var content UpdateContent
-		switch b := block.(type) {
-		case TextBlock:
-			content = UpdateContent{Type: "text", Text: b.Text}
-		case ThinkingBlock:
-			content = UpdateContent{Type: "text", Text: b.Text}
-		case ImageBlock:
-			content = UpdateContent{Type: "image", Data: b.DataBase64, MimeType: b.MediaType}
-		default:
+		content, ok := blockContent(block)
+		if !ok {
 			continue
 		}
-		converted := content
-		out = append(out, ToolCallContent{Type: "content", Content: &converted})
+		out = append(out, ToolCallContent{Type: "content", Content: &content})
 	}
 	return out
 }

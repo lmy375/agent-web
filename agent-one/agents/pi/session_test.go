@@ -57,7 +57,7 @@ func testSession(t *testing.T) (*session, *[]protocol.ServerEvent, *lineSink) {
 		Publish:  func(e protocol.ServerEvent) { published = append(published, e) },
 		Registry: registry,
 	}
-	s := newSession("pi:thread", deps, nil, nil)
+	s := newSession("pi:thread", deps, nil, deps.ModelConfig)
 	sink := &lineSink{}
 	s.Proc = &process{Process: harness.New(sink)}
 	return s, &published, sink
@@ -67,7 +67,8 @@ func testSession(t *testing.T) (*session, *[]protocol.ServerEvent, *lineSink) {
 // prompt, without a process to talk to.
 func startTurn(s *session) {
 	s.Mu.Lock()
-	s.Turn, s.Running, s.echoed = "01JBXQ8G7M4K2P9R3T5V7W9Y1Z", true, false
+	s.ClaimTurn("01JBXQ8G7M4K2P9R3T5V7W9Y1Z")
+	s.echoed = false
 	s.State = protocol.StateRunning
 	s.contextWindow = 272000
 	s.Mu.Unlock()
@@ -161,7 +162,7 @@ func TestAssistantStreamAssembly(t *testing.T) {
 	start := find[protocol.ToolCallEvent](t, *published)
 	startMeta := start.Meta.One()
 	if startMeta.MessageID != "a-5000" || startMeta.BlockIndex == nil || *startMeta.BlockIndex != 1 ||
-		start.ToolCallID != "call_1" || start.Title != "bash" || startMeta.ToolKind != protocol.ToolShell {
+		start.ToolCallID != "call_1" || start.Title == nil || *start.Title != "bash" || startMeta.ToolKind != protocol.ToolShell {
 		t.Fatalf("tool call is %+v", start)
 	}
 	var end protocol.ToolCallUpdateEvent
@@ -303,12 +304,12 @@ func TestExtensionDialogRoundTrip(t *testing.T) {
 		t.Fatalf("live state pending is %+v", pending)
 	}
 
-	if err := s.respond("nope", protocol.InteractionDecision{Type: protocol.DecisionDeny}); err == nil {
+	if err := s.Respond(context.Background(), "nope", protocol.InteractionDecision{Type: protocol.DecisionDeny}); err == nil {
 		t.Fatal("an unknown request id must be refused")
 	}
 	decision := protocol.InteractionDecision{Type: protocol.DecisionAnswer,
 		Answers: []protocol.QuestionAnswer{{QuestionID: "d1", Answers: []string{"Yes"}}}}
-	if err := s.respond("d1", decision); err != nil {
+	if err := s.Respond(context.Background(), "d1", decision); err != nil {
 		t.Fatalf("respond: %v", err)
 	}
 	written := sink.written()

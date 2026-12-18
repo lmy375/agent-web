@@ -14,6 +14,7 @@ import (
 	"github.com/lmy375/agent-web/agent-one/agents/opencode"
 	"github.com/lmy375/agent-web/agent-one/agents/pi"
 	"github.com/lmy375/agent-web/agent-one/chat"
+	"github.com/lmy375/agent-web/agent-one/protocol"
 )
 
 // Version is reported to ACP clients and by the command line tool.
@@ -38,12 +39,12 @@ type Config struct {
 	// ClaudeOAuthToken is forwarded to the claude CLI as
 	// CLAUDE_CODE_OAUTH_TOKEN when set.
 	ClaudeOAuthToken string
-	Agents           []AgentKind
+	Agents           []protocol.AgentKind
 }
 
 // New opens the thread registry and constructs a service with the configured
 // built-in agents.
-func New(cfg Config) (*Service, error) {
+func New(cfg Config) (*chat.Service, error) {
 	if cfg.DataDir == "" {
 		return nil, fmt.Errorf("agent-one: DataDir is required")
 	}
@@ -59,9 +60,9 @@ func New(cfg Config) (*Service, error) {
 	}
 	wanted := cfg.Agents
 	if wanted == nil {
-		wanted = []AgentKind{KindClaudeCode, KindCodex, KindOpenCode, KindPi, KindDSH}
+		wanted = []protocol.AgentKind{protocol.KindClaudeCode, protocol.KindCodex, protocol.KindOpenCode, protocol.KindPi, protocol.KindDSH}
 	}
-	seen := map[AgentKind]bool{}
+	seen := map[protocol.AgentKind]bool{}
 	backends := make([]chat.Backend, 0, len(wanted))
 	for _, kind := range wanted {
 		if seen[kind] {
@@ -69,24 +70,24 @@ func New(cfg Config) (*Service, error) {
 		}
 		seen[kind] = true
 		switch kind {
-		case KindClaudeCode:
+		case protocol.KindClaudeCode:
 			backends = append(backends, claudecode.New(claudecode.Options{
 				Bin: cfg.ClaudePath, DefaultCwd: cfg.RootDir,
 				OAuthToken: cfg.ClaudeOAuthToken, IdleTimeout: idle,
 			}, deps))
-		case KindCodex:
+		case protocol.KindCodex:
 			backends = append(backends, codex.New(codex.Options{
 				Bin: cfg.CodexPath, DefaultCwd: cfg.RootDir, IdleTimeout: idle,
 			}, deps))
-		case KindOpenCode:
+		case protocol.KindOpenCode:
 			backends = append(backends, opencode.New(opencode.Options{
 				Bin: cfg.OpenCodePath, DefaultCwd: cfg.RootDir, IdleTimeout: idle,
 			}, deps))
-		case KindPi:
+		case protocol.KindPi:
 			backends = append(backends, pi.New(pi.Options{
 				Bin: cfg.PiPath, DefaultCwd: cfg.RootDir, DataDir: cfg.DataDir, IdleTimeout: idle,
 			}, deps))
-		case KindDSH:
+		case protocol.KindDSH:
 			backends = append(backends, dsh.New(dsh.Options{
 				Bin: cfg.DSHPath, DefaultCwd: cfg.RootDir, DataDir: cfg.DataDir, IdleTimeout: idle,
 			}, deps))

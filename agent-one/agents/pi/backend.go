@@ -92,6 +92,20 @@ func (b *Backend) RuntimeInfo(ctx context.Context) protocol.AgentRuntimeInfo {
 	})
 }
 
+// probeAnswer sends one probe request and decodes the reply. The second return
+// is the UnavailableReason when either step fails.
+func probeAnswer[T any](ctx context.Context, proc *process, kind string, timeout time.Duration, unreadable string) (T, string) {
+	var answer T
+	raw, err := proc.request(ctx, map[string]any{"type": kind}, timeout)
+	if err != nil {
+		return answer, fmt.Sprintf("pi did not answer %s: %v", kind, err)
+	}
+	if json.Unmarshal(raw, &answer) != nil {
+		return answer, unreadable
+	}
+	return answer, ""
+}
+
 func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.AgentRuntimeInfo {
 	info := protocol.AgentRuntimeInfo{
 		DefaultCwd: b.opts.DefaultCwd,
@@ -131,16 +145,12 @@ func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.
 
 	// The model list is already filtered to providers with credentials, so
 	// an empty list is pi's way of saying nobody is signed in.
-	raw, err := proc.request(probeCtx, map[string]any{"type": "get_available_models"}, startupTimeout)
-	if err != nil {
-		info.UnavailableReason = protocol.Ptr("pi did not answer get_available_models: " + err.Error())
-		return info
-	}
-	var catalog struct {
+	type catalogReply struct {
 		Models []model `json:"models"`
 	}
-	if json.Unmarshal(raw, &catalog) != nil {
-		info.UnavailableReason = protocol.Ptr("pi returned a model list this build cannot read")
+	catalog, reason := probeAnswer[catalogReply](probeCtx, proc, "get_available_models", startupTimeout, "pi returned a model list this build cannot read")
+	if reason != "" {
+		info.UnavailableReason = protocol.Ptr(reason)
 		return info
 	}
 	if len(catalog.Models) == 0 && !cfg.Active() {
@@ -159,14 +169,9 @@ func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.
 		}
 	}
 
-	raw, err = proc.request(probeCtx, map[string]any{"type": "get_state"}, requestTimeout)
-	if err != nil {
-		info.UnavailableReason = protocol.Ptr("pi did not answer get_state: " + err.Error())
-		return info
-	}
-	var state sessionState
-	if json.Unmarshal(raw, &state) != nil {
-		info.UnavailableReason = protocol.Ptr("pi returned a state this build cannot read")
+	state, reason := probeAnswer[sessionState](probeCtx, proc, "get_state", requestTimeout, "pi returned a state this build cannot read")
+	if reason != "" {
+		info.UnavailableReason = protocol.Ptr(reason)
 		return info
 	}
 	if cfg.Active() {
@@ -178,16 +183,12 @@ func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.
 		info.Defaults.Settings["thinking"] = state.ThinkingLevel
 	}
 
-	raw, err = proc.request(probeCtx, map[string]any{"type": "get_commands"}, requestTimeout)
-	if err != nil {
-		info.UnavailableReason = protocol.Ptr("pi did not answer get_commands: " + err.Error())
-		return info
-	}
-	var commands struct {
+	type commandsReply struct {
 		Commands []rpcCommand `json:"commands"`
 	}
-	if json.Unmarshal(raw, &commands) != nil {
-		info.UnavailableReason = protocol.Ptr("pi returned a command list this build cannot read")
+	commands, reason := probeAnswer[commandsReply](probeCtx, proc, "get_commands", requestTimeout, "pi returned a command list this build cannot read")
+	if reason != "" {
+		info.UnavailableReason = protocol.Ptr(reason)
 		return info
 	}
 	for _, c := range commands.Commands {
@@ -287,13 +288,6 @@ func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 	}).prompt(ctx, rec, cmd)
 }
 
-func (b *Backend) Interrupt(ctx context.Context, threadID string) error {
-	if s, ok := b.Get(threadID); ok {
-		return s.interrupt(ctx)
-	}
-	return nil
-}
-
 func (b *Backend) Steer(ctx context.Context, threadID, text string) error {
 	s, ok := b.Get(threadID)
 	if !ok {
@@ -307,14 +301,6 @@ func (b *Backend) SetOptions(ctx context.Context, rec chat.ThreadRecord) error {
 		return s.applyOptions(ctx, rec)
 	}
 	return nil // A cold thread only needed the record, which the service stored.
-}
-
-func (b *Backend) Respond(_ context.Context, threadID, requestID string, d protocol.InteractionDecision) error {
-	s, ok := b.Get(threadID)
-	if !ok {
-		return protocol.Errorf(protocol.CodeInteractionNotPending, "no pending interaction %s", requestID)
-	}
-	return s.respond(requestID, d)
 }
 
 func (b *Backend) Discard(_ context.Context, rec chat.ThreadRecord) error {

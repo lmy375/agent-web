@@ -33,18 +33,7 @@ func main() {
 		log.Fatalf("refusing to bind %s with no AGENT_WEB_PASSWORD set; use a loopback host or AGENT_WEB_ALLOW_NO_AUTH=true", cfg.Host)
 	}
 
-	svc, err := agentone.New(agentone.Config{
-		RootDir:          cfg.RootDir,
-		DataDir:          cfg.DataDir,
-		IdleTimeout:      time.Duration(cfg.IdleTimeoutS) * time.Second,
-		ClaudePath:       cfg.ClaudePath,
-		CodexPath:        cfg.CodexPath,
-		OpenCodePath:     cfg.OpenCodePath,
-		PiPath:           cfg.PiPath,
-		DSHPath:          cfg.DSHPath,
-		ClaudeOAuthToken: cfg.ClaudeOAuthToken,
-		Agents:           agentKinds(cfg.Agents),
-	})
+	svc, err := agentone.New(cfg.Config)
 	if err != nil {
 		log.Fatalf("cannot open agent service: %v", err)
 	}
@@ -61,7 +50,11 @@ func main() {
 	go func() {
 		agents := "all"
 		if len(cfg.Agents) > 0 {
-			agents = strings.Join(cfg.Agents, ",")
+			names := make([]string, len(cfg.Agents))
+			for i, kind := range cfg.Agents {
+				names[i] = string(kind)
+			}
+			agents = strings.Join(names, ",")
 		}
 		log.Printf("agent-web listening on http://%s (agents: %s)", address, agents)
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -76,15 +69,4 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = httpServer.Shutdown(shutdownCtx)
-}
-
-func agentKinds(names []string) []agentone.AgentKind {
-	if len(names) == 0 {
-		return nil
-	}
-	kinds := make([]agentone.AgentKind, len(names))
-	for i, name := range names {
-		kinds[i] = agentone.AgentKind(name)
-	}
-	return kinds
 }

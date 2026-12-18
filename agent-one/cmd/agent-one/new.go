@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lmy375/agent-web/agent-one"
+	"github.com/lmy375/agent-web/agent-one/chat"
 	"github.com/lmy375/agent-web/agent-one/protocol"
 )
 
@@ -46,7 +46,7 @@ func runNew(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: unexpected arguments: %s\n", strings.Join(fs.Args(), " "))
 		return 2
 	}
-	options := agentone.ThreadOptions{}
+	options := protocol.ThreadOptions{}
 	if *model != "" {
 		value := *model
 		options.Model = &value
@@ -80,8 +80,8 @@ func runNew(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer svc.Close()
-	thread, err := svc.CreateThread(ctx, agentone.CreateThreadRequest{
-		AgentKind: agentone.AgentKind(*agent),
+	thread, err := svc.CreateThread(ctx, protocol.CreateThreadRequest{
+		AgentKind: protocol.AgentKind(*agent),
 		Cwd:       *cwd,
 		Options:   options,
 	})
@@ -98,8 +98,8 @@ func runNew(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	events, unsubscribe := svc.Hub().Subscribe(thread.ThreadID)
 	defer unsubscribe()
-	command := agentone.ClientCommand{
-		Type:            agentone.CmdPrompt,
+	command := protocol.ClientCommand{
+		Type:            protocol.CmdPrompt,
 		ClientMessageID: protocol.NewID(),
 		Text:            text,
 	}
@@ -112,9 +112,9 @@ func runNew(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 func streamTurn(
 	ctx context.Context,
-	svc *agentone.Service,
+	svc *chat.Service,
 	threadID, clientMessageID string,
-	events <-chan agentone.ServerEvent,
+	events <-chan protocol.ServerEvent,
 	jsonOut bool,
 	stdin io.Reader,
 	stdout, stderr io.Writer,
@@ -128,7 +128,7 @@ func streamTurn(
 	for {
 		select {
 		case <-ctx.Done():
-			_ = svc.Handle(context.Background(), threadID, agentone.ClientCommand{Type: agentone.CmdInterrupt})
+			_ = svc.Handle(context.Background(), threadID, protocol.ClientCommand{Type: protocol.CmdInterrupt})
 			fmt.Fprintln(stderr, "interrupted")
 			return 130
 		case event, ok := <-events:
@@ -143,33 +143,33 @@ func streamTurn(
 				}
 			}
 			switch e := event.(type) {
-			case agentone.AgentMessageChunkEvent:
+			case protocol.AgentMessageChunkEvent:
 				if !jsonOut {
 					fmt.Fprint(stdout, e.Content.Text)
 					printedText = true
 				}
-			case agentone.AgentThoughtChunkEvent:
+			case protocol.AgentThoughtChunkEvent:
 				if !jsonOut {
 					fmt.Fprint(stderr, e.Content.Text)
 				}
-			case agentone.ToolCallEvent:
-				if !jsonOut {
-					fmt.Fprintf(stderr, "\n[tool] %s\n", e.Title)
+			case protocol.ToolCallEvent:
+				if !jsonOut && e.Title != nil {
+					fmt.Fprintf(stderr, "\n[tool] %s\n", *e.Title)
 				}
-			case agentone.InteractionRequestEvent:
+			case protocol.InteractionRequestEvent:
 				decision := askInteraction(reader, e.Request, stderr)
-				if err := svc.Handle(ctx, threadID, agentone.ClientCommand{
-					Type:      agentone.CmdInteractionResponse,
+				if err := svc.Handle(ctx, threadID, protocol.ClientCommand{
+					Type:      protocol.CmdInteractionResponse,
 					RequestID: e.Request.RequestID,
 					Decision:  decision,
 				}); err != nil {
 					fmt.Fprintf(stderr, "interaction response failed: %v\n", err)
 				}
-			case agentone.NoticeEvent:
+			case protocol.NoticeEvent:
 				if !jsonOut {
 					fmt.Fprintf(stderr, "\nnotice: %s\n", e.Message)
 				}
-			case agentone.ErrorEvent:
+			case protocol.ErrorEvent:
 				if !jsonOut {
 					fmt.Fprintf(stderr, "\nerror: %s\n", e.Message)
 				}
@@ -179,7 +179,7 @@ func streamTurn(
 					}
 					return 1
 				}
-			case agentone.TurnFinishedEvent:
+			case protocol.TurnFinishedEvent:
 				if e.ClientMessageID != clientMessageID {
 					continue
 				}
@@ -187,9 +187,9 @@ func streamTurn(
 					fmt.Fprintln(stdout)
 				}
 				switch e.Summary.Status {
-				case agentone.TurnCompleted:
+				case protocol.TurnCompleted:
 					return 0
-				case agentone.TurnInterrupted:
+				case protocol.TurnInterrupted:
 					return 130
 				default:
 					return 1
@@ -199,31 +199,31 @@ func streamTurn(
 	}
 }
 
-func askInteraction(reader *bufio.Reader, request agentone.InteractionRequest, stderr io.Writer) agentone.InteractionDecision {
+func askInteraction(reader *bufio.Reader, request protocol.InteractionRequest, stderr io.Writer) protocol.InteractionDecision {
 	switch payload := request.Payload.(type) {
-	case agentone.PermissionPayload:
+	case protocol.PermissionPayload:
 		fmt.Fprintf(stderr, "\npermission: %s %s\nAllow? [y/N]: ", payload.ToolName, string(payload.ToolInput))
 		line, err := readLine(reader)
 		if err != nil || !isYes(line) {
-			return agentone.InteractionDecision{Type: agentone.DecisionDeny, Message: "denied from agent-one cli"}
+			return protocol.InteractionDecision{Type: protocol.DecisionDeny, Message: "denied from agent-one cli"}
 		}
-		return agentone.InteractionDecision{Type: agentone.DecisionAllow}
-	case agentone.PlanPayload:
+		return protocol.InteractionDecision{Type: protocol.DecisionAllow}
+	case protocol.PlanPayload:
 		fmt.Fprintf(stderr, "\nplan:\n%s\nApprove plan? [y/N]: ", payload.PlanMarkdown)
 		line, err := readLine(reader)
 		if err != nil || !isYes(line) {
-			return agentone.InteractionDecision{Type: agentone.DecisionDeny, Message: "plan rejected from agent-one cli"}
+			return protocol.InteractionDecision{Type: protocol.DecisionDeny, Message: "plan rejected from agent-one cli"}
 		}
-		return agentone.InteractionDecision{Type: agentone.DecisionAllow}
-	case agentone.QuestionPayload:
+		return protocol.InteractionDecision{Type: protocol.DecisionAllow}
+	case protocol.QuestionPayload:
 		return askQuestions(reader, payload, stderr)
 	default:
-		return agentone.InteractionDecision{Type: agentone.DecisionDeny, Message: "unsupported interaction"}
+		return protocol.InteractionDecision{Type: protocol.DecisionDeny, Message: "unsupported interaction"}
 	}
 }
 
-func askQuestions(reader *bufio.Reader, payload agentone.QuestionPayload, stderr io.Writer) agentone.InteractionDecision {
-	answers := make([]agentone.QuestionAnswer, 0, len(payload.Questions))
+func askQuestions(reader *bufio.Reader, payload protocol.QuestionPayload, stderr io.Writer) protocol.InteractionDecision {
+	answers := make([]protocol.QuestionAnswer, 0, len(payload.Questions))
 	for _, question := range payload.Questions {
 		fmt.Fprintf(stderr, "\n%s\n", question.Prompt)
 		for i, option := range question.Options {
@@ -244,18 +244,18 @@ func askQuestions(reader *bufio.Reader, payload agentone.QuestionPayload, stderr
 		}
 		line, err := readLine(reader)
 		if err != nil || strings.TrimSpace(line) == "" {
-			return agentone.InteractionDecision{Type: agentone.DecisionDeny, Message: "cancelled from agent-one cli"}
+			return protocol.InteractionDecision{Type: protocol.DecisionDeny, Message: "cancelled from agent-one cli"}
 		}
 		chosen, ok := resolveQuestionAnswer(question, line)
 		if !ok {
-			return agentone.InteractionDecision{Type: agentone.DecisionDeny, Message: "invalid answer from agent-one cli"}
+			return protocol.InteractionDecision{Type: protocol.DecisionDeny, Message: "invalid answer from agent-one cli"}
 		}
-		answers = append(answers, agentone.QuestionAnswer{QuestionID: question.ID, Answers: chosen})
+		answers = append(answers, protocol.QuestionAnswer{QuestionID: question.ID, Answers: chosen})
 	}
-	return agentone.InteractionDecision{Type: agentone.DecisionAnswer, Answers: answers}
+	return protocol.InteractionDecision{Type: protocol.DecisionAnswer, Answers: answers}
 }
 
-func resolveQuestionAnswer(question agentone.Question, line string) ([]string, bool) {
+func resolveQuestionAnswer(question protocol.Question, line string) ([]string, bool) {
 	if len(question.Options) == 0 {
 		return []string{strings.TrimSpace(line)}, true
 	}

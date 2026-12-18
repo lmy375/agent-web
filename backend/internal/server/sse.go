@@ -4,7 +4,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/lmy375/agent-web/agent-one"
+	"github.com/lmy375/agent-web/agent-one/chat"
+	"github.com/lmy375/agent-web/agent-one/protocol"
 )
 
 const keepaliveInterval = 15 * time.Second
@@ -13,10 +14,10 @@ const keepaliveInterval = 15 * time.Second
 // client leaves or a fatal error ends the stream. Nothing is replayed -- a
 // reconnecting client opens this first, then fetches the thread detail and the
 // transcript, and deduplicates by id.
-func streamEvents(w http.ResponseWriter, r *http.Request, hub *agentone.Hub, threadID string) {
+func streamEvents(w http.ResponseWriter, r *http.Request, hub *chat.Hub, threadID string) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		agentone.WriteError(w, agentone.Errorf(agentone.CodeInternal, "streaming unsupported"))
+		protocol.WriteError(w, protocol.Errorf(protocol.CodeInternal, "streaming unsupported"))
 		return
 	}
 	events, unsubscribe := hub.Subscribe(threadID)
@@ -52,11 +53,11 @@ func streamEvents(w http.ResponseWriter, r *http.Request, hub *agentone.Hub, thr
 			if !open {
 				return
 			}
-			if _, err := w.Write(agentone.SSEFrame(event)); err != nil {
+			if _, err := w.Write(protocol.SSEFrame(event)); err != nil {
 				return
 			}
 			flusher.Flush()
-			if failure, ok := event.(agentone.ErrorEvent); ok && failure.Fatal {
+			if failure, ok := event.(protocol.ErrorEvent); ok && failure.Fatal {
 				return
 			}
 		}

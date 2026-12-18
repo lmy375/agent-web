@@ -117,7 +117,6 @@ type NoticeKind string
 
 const (
 	NoticeRateLimit NoticeKind = "rate_limit" // Claude: RateLimitEvent | Codex: account/rateLimits/updated
-	NoticeAccount   NoticeKind = "account"    // Claude: credential probe | Codex: account/updated
 )
 
 // StreamErrorCode says why an error event was emitted. The client renders and

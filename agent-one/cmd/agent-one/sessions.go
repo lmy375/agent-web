@@ -9,7 +9,8 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/lmy375/agent-web/agent-one"
+	"github.com/lmy375/agent-web/agent-one/chat"
+	"github.com/lmy375/agent-web/agent-one/protocol"
 )
 
 func newTable(w io.Writer) *tabwriter.Writer {
@@ -36,7 +37,7 @@ func runSessions(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if *jsonOut {
-		return writeJSON(stdout, stderr, agentone.ThreadList{Threads: threads, NextCursor: nextCursor})
+		return writeJSON(stdout, stderr, protocol.ThreadList{Threads: threads, NextCursor: nextCursor})
 	}
 	table := newTable(stdout)
 	fmt.Fprintln(table, "THREAD ID\tAGENT\tSTATE\tUPDATED\tTITLE\tCWD")
@@ -58,11 +59,11 @@ func runSessions(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func listAll(svc *agentone.Service, limit int) ([]agentone.ThreadSummary, *string, error) {
+func listAll(svc *chat.Service, limit int) ([]protocol.ThreadSummary, *string, error) {
 	if limit <= 0 {
 		limit = 100
 	}
-	threads := make([]agentone.ThreadSummary, 0, min(limit, 20))
+	threads := make([]protocol.ThreadSummary, 0, min(limit, 20))
 	cursor := ""
 	for len(threads) < limit {
 		batch := min(100, limit-len(threads))
@@ -118,8 +119,8 @@ func runShow(args []string, stdout, stderr io.Writer) int {
 	}
 	if *jsonOut {
 		return writeJSON(stdout, stderr, struct {
-			Detail     agentone.ThreadDetail      `json:"detail"`
-			Transcript []agentone.TranscriptEntry `json:"transcript"`
+			Detail     protocol.ThreadDetail      `json:"detail"`
+			Transcript []protocol.TranscriptEntry `json:"transcript"`
 		}{Detail: detail, Transcript: transcript})
 	}
 	fmt.Fprintf(stdout, "thread: %s\n", detail.Summary.ThreadID)
@@ -138,60 +139,60 @@ func runShow(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func printTranscriptEntry(w io.Writer, entry agentone.TranscriptEntry) {
+func printTranscriptEntry(w io.Writer, entry protocol.TranscriptEntry) {
 	switch e := entry.(type) {
-	case agentone.UserMessageEvent:
+	case protocol.UserMessageEvent:
 		fmt.Fprintf(w, "user: %s\n", userBlocksText(e.Blocks))
-	case agentone.AssistantMessageEvent:
+	case protocol.AssistantMessageEvent:
 		fmt.Fprintf(w, "assistant: %s\n", contentBlocksText(e.Blocks))
-	case agentone.ToolResultEvent:
+	case protocol.ToolResultEvent:
 		label := "tool_result"
-		if e.Status == agentone.ToolCallFailed {
+		if e.Status == protocol.ToolCallFailed {
 			label = "tool_error"
 		}
 		fmt.Fprintf(w, "%s[%s]: %s\n", label, e.ToolCallID, toolCallContentsText(e.Content))
-	case agentone.ContextBoundaryEvent:
+	case protocol.ContextBoundaryEvent:
 		fmt.Fprintf(w, "[context boundary: %s]\n", e.Reason)
-	case agentone.BackgroundTaskFinishedEvent:
+	case protocol.BackgroundTaskFinishedEvent:
 		fmt.Fprintf(w, "[background task %s %s: %s]\n", e.TaskID, e.Status, e.Summary)
 	default:
-		fmt.Fprintf(w, "[%s]\n", agentone.EventType(entry))
+		fmt.Fprintf(w, "[%s]\n", protocol.EventType(entry))
 	}
 }
 
-func userBlocksText(blocks []agentone.UserBlock) string {
+func userBlocksText(blocks []protocol.UserBlock) string {
 	var parts []string
 	for _, block := range blocks {
 		switch b := block.(type) {
-		case agentone.TextBlock:
+		case protocol.TextBlock:
 			parts = append(parts, b.Text)
-		case agentone.ImageBlock:
+		case protocol.ImageBlock:
 			parts = append(parts, fmt.Sprintf("[image %s]", b.MediaType))
 		}
 	}
 	return strings.Join(parts, "\n")
 }
 
-func contentBlocksText(blocks []agentone.ContentBlock) string {
+func contentBlocksText(blocks []protocol.ContentBlock) string {
 	var parts []string
 	for _, block := range blocks {
 		switch b := block.(type) {
-		case agentone.TextBlock:
+		case protocol.TextBlock:
 			parts = append(parts, b.Text)
-		case agentone.ThinkingBlock:
+		case protocol.ThinkingBlock:
 			parts = append(parts, "[thinking] "+b.Text)
-		case agentone.ImageBlock:
+		case protocol.ImageBlock:
 			parts = append(parts, fmt.Sprintf("[image %s]", b.MediaType))
-		case agentone.ToolUseBlock:
+		case protocol.ToolUseBlock:
 			parts = append(parts, fmt.Sprintf("[tool %s %s]", b.Name, string(b.Input)))
-		case agentone.ToolResultBlock:
+		case protocol.ToolResultBlock:
 			parts = append(parts, fmt.Sprintf("[tool result %s] %s", b.ToolUseID, contentBlocksText(b.Content)))
 		}
 	}
 	return strings.Join(parts, "\n")
 }
 
-func toolCallContentsText(contents []agentone.ToolCallContent) string {
+func toolCallContentsText(contents []protocol.ToolCallContent) string {
 	var parts []string
 	for _, item := range contents {
 		if item.Type != "content" || item.Content == nil {

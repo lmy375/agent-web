@@ -16,7 +16,6 @@ type Live[P any] struct {
 	Thread
 
 	Proc       *P
-	Running    bool
 	LastActive time.Time
 }
 
@@ -62,14 +61,20 @@ func (l *Live[P]) StopProcess(stop func(*P)) {
 	}
 }
 
+// Process returns the live process, or nil when none is running.
+func (l *Live[P]) Process() *P {
+	l.Mu.Lock()
+	defer l.Mu.Unlock()
+	return l.Proc
+}
+
 // ResetTurn forgets the process that just exited and the turn it was carrying,
 // reporting whether a turn was running.
 func (l *Live[P]) ResetTurn() bool {
 	l.Mu.Lock()
 	defer l.Mu.Unlock()
-	wasRunning := l.Running
+	wasRunning := !l.TurnStarted.IsZero()
 	l.Proc = nil
-	l.Turn, l.Running, l.Interrupted = "", false, false
-	l.TurnStarted = time.Time{}
+	l.AbandonTurn()
 	return wasRunning
 }

@@ -66,9 +66,7 @@ func (b *Backend) onNotification(method string, params json.RawMessage) {
 		clientMessageID := t.Turn
 		// A turn Codex opened by itself was never claimed by a prompt, so this
 		// notification is the earliest this thread knows of it.
-		if t.TurnStarted.IsZero() {
-			t.TurnStarted = time.Now().UTC()
-		}
+		t.ClaimTurn(t.Turn)
 		started := t.TurnStarted
 		t.Mu.Unlock()
 		b.deps.Publish(protocol.TurnStarted(threadID, clientMessageID, started))
@@ -160,20 +158,20 @@ func (b *Backend) onTurnCompleted(threadID string, t *thread, params json.RawMes
 	b.resolveAllPending(threadID, t)
 
 	t.Mu.Lock()
-	clientMessageID, interrupted, errorNotified := t.Turn, t.Interrupted, t.errorNotified
-	t.Turn, t.turnID, t.Interrupted, t.errorNotified = "", "", false, false
+	interrupted, errorNotified := t.Interrupted, t.errorNotified
 	status := turnStatus(payload.Turn.Status)
 	if interrupted {
 		status = protocol.TurnInterrupted
 	}
 	// Codex reports no cost, so the summary carries only what it does report.
-	summary := protocol.TurnSummary{
-		Status: status, Usage: t.lastUsage,
-		StartedAt: t.TurnStarted, FinishedAt: time.Now().UTC(),
+	clientMessageID, summary, ok := t.EndTurn(protocol.TurnSummary{Status: status, Usage: t.lastUsage}, time.Now().UTC())
+	if ok {
+		t.turnID, t.errorNotified = "", false
 	}
-	t.TurnStarted = time.Time{}
-	t.LastTurn = &summary
 	t.Mu.Unlock()
+	if !ok {
+		return
+	}
 
 	if payload.Turn.Error != nil && !interrupted && !errorNotified {
 		message := payload.Turn.Error.Message

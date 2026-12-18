@@ -64,11 +64,7 @@ func newThread() *thread {
 func (t *thread) LiveState() chat.LiveState {
 	t.Mu.Lock()
 	defer t.Mu.Unlock()
-	pending := make([]protocol.InteractionRequest, 0, len(t.pending))
-	for _, a := range t.pending {
-		pending = append(pending, a.request)
-	}
-	return t.Live(pending, t.lastUsage)
+	return t.Live(harness.PendingRequests(t.pending, func(a *approval) protocol.InteractionRequest { return a.request }), t.lastUsage)
 }
 
 // approval is one unanswered server request, with the JSON-RPC id to answer on.
@@ -214,13 +210,8 @@ func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.
 // only gets a native id here, on its first prompt: thread/start is the moment
 // Codex has a conversation at all.
 func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protocol.ClientCommand) error {
-	if t, ok := b.Thread(rec.ThreadID); ok {
-		t.Mu.Lock()
-		busy := t.Turn != ""
-		t.Mu.Unlock()
-		if busy {
-			return protocol.Errorf(protocol.CodeThreadBusy, "a turn is already running")
-		}
+	if t, ok := b.Thread(rec.ThreadID); ok && t.Busy() {
+		return protocol.Errorf(protocol.CodeThreadBusy, "a turn is already running")
 	}
 	cfg := b.deps.ModelConfig()
 	server, err := b.ensureServer(ctx)
@@ -231,15 +222,17 @@ func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 	if err != nil {
 		return err
 	}
-	if cfg.Active() && (rec.Options.Model == nil || *rec.Options.Model != cfg.Model) {
-		b.deps.Registry.Update(rec.ThreadID, func(r *chat.ThreadRecord) { r.Options.Model = protocol.Ptr(cfg.Model) })
+	if cfg.Active() {
+		b.deps.PinModel(&rec, cfg.Model)
 	}
 
 	t, _ := b.Thread(rec.ThreadID)
 	t.Mu.Lock()
-	t.Turn, t.Interrupted = cmd.ClientMessageID, false
-	t.TurnStarted = time.Now().UTC()
+	claimed := t.ClaimTurn(cmd.ClientMessageID)
 	t.Mu.Unlock()
+	if !claimed {
+		return protocol.Errorf(protocol.CodeThreadBusy, "a turn is already running")
+	}
 
 	params := map[string]any{
 		"threadId":            nativeID,
@@ -257,7 +250,7 @@ func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 
 	if err := server.call(ctx, "turn/start", params, nil); err != nil {
 		t.Mu.Lock()
-		t.Turn, t.TurnStarted = "", time.Time{}
+		t.AbandonTurn()
 		t.Mu.Unlock()
 		return protocol.Errorf(protocol.CodeAgentUnavailable, "turn/start failed: %v", err)
 	}
@@ -344,7 +337,7 @@ func (b *Backend) Interrupt(ctx context.Context, threadID string) error {
 	}
 	t, _ := b.Thread(threadID)
 	t.Mu.Lock()
-	running, turnID := t.Turn != "", t.turnID
+	running, turnID := !t.TurnStarted.IsZero(), t.turnID
 	if running {
 		t.Interrupted = true
 	}
@@ -399,7 +392,7 @@ func (b *Backend) Respond(_ context.Context, threadID, requestID string, decisio
 	t.Mu.Lock()
 	a, found := t.pending[requestID]
 	delete(t.pending, requestID)
-	running := t.Turn != ""
+	running := !t.TurnStarted.IsZero()
 	t.Mu.Unlock()
 	if !found {
 		return protocol.Errorf(protocol.CodeInteractionNotPending, "no pending interaction %s", requestID)

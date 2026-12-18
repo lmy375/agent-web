@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lmy375/agent-web/agent-one"
 	"github.com/lmy375/agent-web/agent-one/fsx"
+	"github.com/lmy375/agent-web/agent-one/protocol"
 )
 
 const browserProbeTimeout = 10 * time.Second
@@ -34,7 +34,7 @@ var previewContentTypes = map[string]string{
 func (s *Server) previewFile(w http.ResponseWriter, r *http.Request) {
 	raw := r.PathValue("path")
 	if raw == "" {
-		agentone.WriteError(w, agentone.Errorf(agentone.CodeFileNotFound, "no file given"))
+		protocol.WriteError(w, protocol.Errorf(protocol.CodeFileNotFound, "no file given"))
 		return
 	}
 	if !strings.HasPrefix(raw, "~") {
@@ -42,19 +42,19 @@ func (s *Server) previewFile(w http.ResponseWriter, r *http.Request) {
 	}
 	path, err := fsx.ResolvePath(raw)
 	if err != nil {
-		agentone.WriteError(w, agentone.Errorf(agentone.CodeBadRequest, "invalid path: %v", err))
+		protocol.WriteError(w, protocol.Errorf(protocol.CodeBadRequest, "invalid path: %v", err))
 		return
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		agentone.WriteError(w, fileError(err, path))
+		protocol.WriteError(w, fileError(err, path))
 		return
 	}
 	if info.IsDir() {
 		path = filepath.Join(path, "index.html")
 		info, err = os.Stat(path)
 		if err != nil {
-			agentone.WriteError(w, fileError(err, path))
+			protocol.WriteError(w, fileError(err, path))
 			return
 		}
 	}
@@ -94,12 +94,12 @@ type browserProbeResponse struct {
 func (s *Server) probeBrowser(w http.ResponseWriter, r *http.Request) {
 	target, err := url.Parse(r.URL.Query().Get("url"))
 	if err != nil || target.Host == "" || (target.Scheme != "http" && target.Scheme != "https") {
-		agentone.WriteError(w, agentone.Errorf(agentone.CodeBadRequest, "url must be an http or https address"))
+		protocol.WriteError(w, protocol.Errorf(protocol.CodeBadRequest, "url must be an http or https address"))
 		return
 	}
 	parent, err := browserParentOrigin(r.URL.Query().Get("origin"), r)
 	if err != nil {
-		agentone.WriteError(w, agentone.Errorf(agentone.CodeBadRequest, "%v", err))
+		protocol.WriteError(w, protocol.Errorf(protocol.CodeBadRequest, "%v", err))
 		return
 	}
 	if mixedContentBlocked(parent, target) {
@@ -109,7 +109,7 @@ func (s *Server) probeBrowser(w http.ResponseWriter, r *http.Request) {
 
 	request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target.String(), nil)
 	if err != nil {
-		agentone.WriteError(w, agentone.Errorf(agentone.CodeBadRequest, "invalid url: %v", err))
+		protocol.WriteError(w, protocol.Errorf(protocol.CodeBadRequest, "invalid url: %v", err))
 		return
 	}
 	request.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")

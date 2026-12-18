@@ -52,9 +52,6 @@ type session struct {
 }
 
 func newSession(threadID string, deps chat.Deps, launcher func(chat.ThreadRecord, bool, protocol.ModelConfig) (launch, error), modelConfig func() protocol.ModelConfig) *session {
-	if modelConfig == nil {
-		modelConfig = func() protocol.ModelConfig { return protocol.ModelConfig{} }
-	}
 	return &session{
 		Live:        harness.NewLive[process](threadID, deps),
 		launcher:    launcher,
@@ -68,22 +65,8 @@ func newSession(threadID string, deps chat.Deps, launcher func(chat.ThreadRecord
 func (s *session) LiveState() chat.LiveState {
 	s.Mu.Lock()
 	defer s.Mu.Unlock()
-	requests := make([]protocol.InteractionRequest, 0, len(s.pending))
-	for _, p := range s.pending {
-		requests = append(requests, p.request)
-	}
-	var usage *protocol.Usage
-	if !s.TurnStarted.IsZero() {
-		spent := s.turnUsage
-		usage = &spent
-	}
-	return s.Thread.Live(requests, usage)
-}
-
-func (s *session) process() *process {
-	s.Mu.Lock()
-	defer s.Mu.Unlock()
-	return s.Proc
+	requests := harness.PendingRequests(s.pending, func(p *pending) protocol.InteractionRequest { return p.request })
+	return s.Thread.Live(requests, s.TurnUsage(func() protocol.Usage { return s.turnUsage }))
 }
 
 // --- lifecycle ---
@@ -191,16 +174,15 @@ func (s *session) onExit(err error) {
 
 func (s *session) prompt(ctx context.Context, rec chat.ThreadRecord, cmd protocol.ClientCommand) error {
 	s.Mu.Lock()
-	if s.Running {
-		s.Mu.Unlock()
-		return protocol.Errorf(protocol.CodeThreadBusy, "a turn is already running")
-	}
 	// The turn is claimed before the process is even up: a second prompt
 	// racing this one is refused as busy, and the echo pi sends back for
 	// this prompt is the turn's first user message whatever else arrives.
-	s.Turn, s.Running, s.Interrupted, s.echoed = cmd.ClientMessageID, true, false, false
+	if !s.ClaimTurn(cmd.ClientMessageID) {
+		s.Mu.Unlock()
+		return protocol.Errorf(protocol.CodeThreadBusy, "a turn is already running")
+	}
+	s.echoed = false
 	s.turnUsage, s.turnCost, s.turnFailed = protocol.Usage{}, 0, false
-	s.TurnStarted = time.Now().UTC()
 	started := s.TurnStarted
 	s.LastActive = time.Now()
 	s.Mu.Unlock()
@@ -228,15 +210,14 @@ func (s *session) prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 // abandonTurn gives up a turn pi never accepted; no event of it was published.
 func (s *session) abandonTurn() {
 	s.Mu.Lock()
-	s.Turn, s.Running, s.Interrupted = "", false, false
-	s.TurnStarted = time.Time{}
+	s.AbandonTurn()
 	s.Mu.Unlock()
 	s.SetState(protocol.StateIdle)
 }
 
-func (s *session) interrupt(ctx context.Context) error {
+func (s *session) Interrupt(ctx context.Context) error {
 	s.Mu.Lock()
-	proc, running := s.Proc, s.Running
+	proc, running := s.Proc, !s.TurnStarted.IsZero()
 	if running {
 		s.Interrupted = true
 	}
@@ -254,7 +235,7 @@ func (s *session) interrupt(ctx context.Context) error {
 }
 
 func (s *session) steer(ctx context.Context, text string) error {
-	proc := s.process()
+	proc := s.Process()
 	if proc == nil {
 		return protocol.Errorf(protocol.CodeNoRunningTurn, "no turn is running")
 	}
@@ -269,7 +250,7 @@ func (s *session) steer(ctx context.Context, text string) error {
 // made of them is read back, so a refused model or a clamped level does not
 // stay in the row.
 func (s *session) applyOptions(ctx context.Context, rec chat.ThreadRecord) error {
-	proc := s.process()
+	proc := s.Process()
 	if proc == nil {
 		return nil
 	}
@@ -307,11 +288,11 @@ func (s *session) applyOptions(ctx context.Context, rec chat.ThreadRecord) error
 	return failure
 }
 
-func (s *session) respond(requestID string, decision protocol.InteractionDecision) error {
+func (s *session) Respond(_ context.Context, requestID string, decision protocol.InteractionDecision) error {
 	s.Mu.Lock()
 	p, ok := s.pending[requestID]
 	delete(s.pending, requestID)
-	proc, running := s.Proc, s.Running
+	proc, running := s.Proc, !s.TurnStarted.IsZero()
 	s.Mu.Unlock()
 	if !ok {
 		return protocol.Errorf(protocol.CodeInteractionNotPending, "no pending interaction %s", requestID)
@@ -383,13 +364,12 @@ func (s *session) onEvent(kind string, raw json.RawMessage) {
 // owner's.
 func (s *session) openTurn() {
 	s.Mu.Lock()
-	if s.Running {
+	if !s.ClaimTurn("") {
 		s.Mu.Unlock()
 		return
 	}
-	s.Turn, s.Running, s.Interrupted, s.echoed = "", true, false, false
+	s.echoed = false
 	s.turnUsage, s.turnCost, s.turnFailed = protocol.Usage{}, 0, false
-	s.TurnStarted = time.Now().UTC()
 	started := s.TurnStarted
 	s.Mu.Unlock()
 	s.Publish(protocol.TurnStarted(s.ThreadID, "", started))
@@ -578,11 +558,6 @@ func (s *session) onSettled() {
 	s.cancelPending()
 
 	s.Mu.Lock()
-	if !s.Running {
-		s.Mu.Unlock()
-		return
-	}
-	turn := s.Turn
 	status := protocol.TurnCompleted
 	switch {
 	case s.Interrupted:
@@ -591,15 +566,15 @@ func (s *session) onSettled() {
 		status = protocol.TurnFailed
 	}
 	spent, cost := s.turnUsage, s.turnCost
-	summary := protocol.TurnSummary{
-		Status: status, Usage: &spent, CostUSD: &cost,
-		StartedAt: s.TurnStarted, FinishedAt: time.Now().UTC(),
+	turn, summary, ok := s.EndTurn(protocol.TurnSummary{Status: status, Usage: &spent, CostUSD: &cost}, time.Now().UTC())
+	if ok {
+		s.messageID = ""
+		s.blockTools = map[int]string{}
 	}
-	s.LastTurn = &summary
-	s.TurnStarted = time.Time{}
-	s.Turn, s.Running, s.Interrupted, s.messageID = "", false, false, ""
-	s.blockTools = map[int]string{}
 	s.Mu.Unlock()
+	if !ok {
+		return
+	}
 
 	s.Publish(protocol.TurnFinished(s.ThreadID, turn, summary))
 	s.SetState(protocol.StateIdle)

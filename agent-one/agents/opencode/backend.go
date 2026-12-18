@@ -74,16 +74,8 @@ func newThread() *thread {
 func (t *thread) LiveState() chat.LiveState {
 	t.Mu.Lock()
 	defer t.Mu.Unlock()
-	pending := make([]protocol.InteractionRequest, 0, len(t.pending))
-	for _, r := range t.pending {
-		pending = append(pending, r)
-	}
-	var usage *protocol.Usage
-	if !t.TurnStarted.IsZero() {
-		spent := t.spent()
-		usage = &spent
-	}
-	return t.Live(pending, usage)
+	pending := harness.PendingRequests(t.pending, func(r protocol.InteractionRequest) protocol.InteractionRequest { return r })
+	return t.Live(pending, t.TurnUsage(t.spent))
 }
 
 // Backend hosts one `opencode serve` process for every thread; OpenCode scopes
@@ -299,13 +291,8 @@ func (b *Backend) commands(ctx context.Context, server *serverProcess) []protoco
 // --- commands ---
 
 func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protocol.ClientCommand) error {
-	if t, ok := b.Thread(rec.ThreadID); ok {
-		t.Mu.Lock()
-		busy := t.Turn != ""
-		t.Mu.Unlock()
-		if busy {
-			return protocol.Errorf(protocol.CodeThreadBusy, "a turn is already running")
-		}
+	if t, ok := b.Thread(rec.ThreadID); ok && t.Busy() {
+		return protocol.Errorf(protocol.CodeThreadBusy, "a turn is already running")
 	}
 	cfg := b.deps.ModelConfig()
 	server, err := b.ensureServer(ctx)
@@ -319,10 +306,8 @@ func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 	model := rec.Options.Model
 	if cfg.Active() {
 		id := providerID + "/" + cfg.Model
+		b.deps.PinModel(&rec, id)
 		model = &id
-		if rec.Options.Model == nil || *rec.Options.Model != id {
-			b.deps.Registry.Update(rec.ThreadID, func(r *chat.ThreadRecord) { r.Options.Model = protocol.Ptr(id) })
-		}
 	}
 
 	body := map[string]any{"parts": promptParts(cmd), "agent": agentFor(rec.Options)}
@@ -341,8 +326,10 @@ func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 
 	t, _ := b.Thread(rec.ThreadID)
 	t.Mu.Lock()
-	t.Turn, t.Interrupted = cmd.ClientMessageID, false
-	t.TurnStarted = time.Now().UTC()
+	if !t.ClaimTurn(cmd.ClientMessageID) {
+		t.Mu.Unlock()
+		return protocol.Errorf(protocol.CodeThreadBusy, "a turn is already running")
+	}
 	t.turnUsage = map[string]protocol.Usage{}
 	started := t.TurnStarted
 	t.Mu.Unlock()
@@ -374,8 +361,7 @@ func (b *Backend) runTurn(server *serverProcess, rec chat.ThreadRecord, sessionI
 		return
 	}
 	t.Mu.Lock()
-	clientMessageID, interrupted := t.Turn, t.Interrupted
-	t.Turn, t.Interrupted = "", false
+	interrupted := t.Interrupted
 	t.Mu.Unlock()
 
 	status := protocol.TurnCompleted
@@ -412,10 +398,12 @@ func (b *Backend) runTurn(server *serverProcess, rec chat.ThreadRecord, sessionI
 		t.turnUsage[response.Info.ID] = *spent
 	}
 	total := t.spent()
-	summary.Usage, summary.StartedAt, summary.FinishedAt = &total, t.TurnStarted, time.Now().UTC()
-	t.LastTurn = &summary
-	t.TurnStarted = time.Time{}
+	summary.Usage = &total
+	clientMessageID, summary, finished := t.EndTurn(summary, time.Now().UTC())
 	t.Mu.Unlock()
+	if !finished {
+		return
+	}
 
 	b.deps.Publish(protocol.TurnFinished(rec.ThreadID, clientMessageID, summary))
 	b.SetState(rec.ThreadID, protocol.StateIdle)
@@ -468,7 +456,7 @@ func (b *Backend) Interrupt(ctx context.Context, threadID string) error {
 	}
 	t, _ := b.Thread(threadID)
 	t.Mu.Lock()
-	running := t.Turn != ""
+	running := !t.TurnStarted.IsZero()
 	if running {
 		t.Interrupted = true
 	}
@@ -490,7 +478,7 @@ func (b *Backend) Respond(ctx context.Context, threadID, requestID string, decis
 	t.Mu.Lock()
 	request, found := t.pending[requestID]
 	delete(t.pending, requestID)
-	running := t.Turn != ""
+	running := !t.TurnStarted.IsZero()
 	t.Mu.Unlock()
 	if !found {
 		return protocol.Errorf(protocol.CodeInteractionNotPending, "no pending interaction %s", requestID)

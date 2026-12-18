@@ -16,6 +16,7 @@ import (
 
 	"github.com/lmy375/agent-web/agent-one"
 	"github.com/lmy375/agent-web/agent-one/acp"
+	"github.com/lmy375/agent-web/agent-one/protocol"
 )
 
 func main() {
@@ -182,7 +183,7 @@ func runACP(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer svc.Close()
-	err = acp.Serve(ctx, svc, acp.Options{DefaultAgent: agentone.AgentKind(*agent), Version: agentone.Version}, stdin, stdout)
+	err = acp.Serve(ctx, svc, acp.Options{DefaultAgent: protocol.AgentKind(*agent), Version: agentone.Version}, stdin, stdout)
 	if err != nil {
 		fmt.Fprintf(stderr, "acp: %v\n", err)
 		return 1

@@ -1,15 +1,16 @@
 import { asDisplayError, type DisplayError } from '@/i18n/core'
 import { useI18n } from '@/i18n'
-import { ArrowLeft, LoaderCircle, X } from 'lucide-react'
+import { ArrowLeft, LoaderCircle } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from '@/lib/api'
 import { baseName } from '@/lib/utils'
 import { ConfirmDialog } from './ConfirmDialog'
+import { InlineError } from './InlineError'
 import { Button } from './ui/button'
 
 /** Full-pane text editor for one workspace file, guarding unsaved changes. */
 export function FileEditor({ path, onClose }: { path: string; onClose: () => void }) {
-  const { t, formatError } = useI18n()
+  const { t } = useI18n()
   const [content, setContent] = useState<string | null>(null)
   const [saved, setSaved] = useState('')
   const [saving, setSaving] = useState(false)
@@ -74,14 +75,7 @@ export function FileEditor({ path, onClose }: { path: string; onClose: () => voi
           {saving && <LoaderCircle size={12} className="animate-spin" />}{t('save')}
         </Button>
       </div>
-      {problem && (
-        <div className="mx-3 mt-2 flex items-start gap-2 rounded-md border border-failed/30 bg-failed/[0.06] px-2.5 py-1.5 text-xs text-failed">
-          <span className="min-w-0 flex-1 break-words">{formatError(problem)}</span>
-          <button type="button" onClick={() => setProblem(null)} aria-label={t('dismiss')} className="shrink-0 opacity-70 hover:opacity-100">
-            <X size={13} />
-          </button>
-        </div>
-      )}
+      {problem && <InlineError error={problem} onDismiss={() => setProblem(null)} />}
       {content === null ? (
         !problem && <div className="px-3 py-2 text-xs text-ink-faint">{t('loading')}</div>
       ) : (

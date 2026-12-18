@@ -125,6 +125,20 @@ func (d Deps) ModelConfig() protocol.ModelConfig {
 	return settings.Model
 }
 
+// PinModel keeps a thread's stored model showing the workspace override that
+// actually ran, including for threads created before the override was switched
+// on. The passed record carries the same model so the launch that follows sees
+// it.
+func (d Deps) PinModel(rec *ThreadRecord, model string) {
+	if rec.Options.Model != nil && *rec.Options.Model == model {
+		return
+	}
+	rec.Options.Model = protocol.Ptr(model)
+	if d.Registry != nil {
+		d.Registry.Update(rec.ThreadID, func(r *ThreadRecord) { r.Options.Model = protocol.Ptr(model) })
+	}
+}
+
 // LocalID is the thread id without its kind prefix, which is the uuid a
 // harness is told to use for a new session.
 func LocalID(threadID string) string {

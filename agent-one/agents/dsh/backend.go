@@ -7,7 +7,6 @@ package dsh
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -161,8 +160,8 @@ func (b *Backend) launchFor(ctx context.Context, rec chat.ThreadRecord, cfg prot
 	args := []string{"--profile", "sdk"}
 	if rec.SystemPrompt.Text != "" || cfg.Active() {
 		patch := b.patchPath(rec.ThreadID)
-		if err := writePatch(patch, patchDocument(rec.SystemPrompt.Text, cfg)); err != nil {
-			return launch{}, protocol.Errorf(protocol.CodeInternal, "%v", err)
+		if err := harness.WriteFileAtomic(patch, []byte(patchDocument(rec.SystemPrompt.Text, cfg)), 0o600); err != nil {
+			return launch{}, protocol.Errorf(protocol.CodeInternal, "cannot write dsh patch: %v", err)
 		}
 		args = append(args, "--patch", patch)
 	}
@@ -227,20 +226,8 @@ func providerPatch(cfg protocol.ModelConfig) string {
 // yamlString quotes a scalar for the generated patch. A JSON string is a valid
 // YAML double-quoted scalar.
 func yamlString(s string) string {
-	raw, err := json.Marshal(s)
-	if err != nil {
-		return `""`
-	}
+	raw, _ := json.Marshal(s)
 	return string(raw)
-}
-
-// writePatch replaces path atomically so a concurrent dsh launch never reads a
-// half-written patch.
-func writePatch(path, content string) error {
-	if err := harness.WriteFileAtomic(path, []byte(content), 0o600); err != nil {
-		return fmt.Errorf("cannot write dsh patch: %w", err)
-	}
-	return nil
 }
 
 // --- threads ---
@@ -252,35 +239,12 @@ func (b *Backend) Transcript(_ context.Context, rec chat.ThreadRecord, before st
 }
 
 func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protocol.ClientCommand) error {
-	// Keep the row's model showing the override that actually ran, including
-	// threads created before it was switched on.
 	if cfg := b.deps.ModelConfig(); cfg.Active() {
-		id := providerID + "/" + cfg.Model
-		if rec.Options.Model == nil || *rec.Options.Model != id {
-			rec.Options.Model = protocol.Ptr(id)
-			if b.deps.Registry != nil {
-				b.deps.Registry.Update(rec.ThreadID, func(r *chat.ThreadRecord) { r.Options.Model = protocol.Ptr(id) })
-			}
-		}
+		b.deps.PinModel(&rec, providerID+"/"+cfg.Model)
 	}
 	return b.OrCreate(rec.ThreadID, func() *session {
 		return newSession(rec.ThreadID, b.deps, b.launchFor, b.deps.ModelConfig)
 	}).prompt(ctx, rec, cmd)
-}
-
-func (b *Backend) Interrupt(ctx context.Context, threadID string) error {
-	if s, ok := b.Get(threadID); ok {
-		return s.interrupt(ctx)
-	}
-	return nil
-}
-
-func (b *Backend) Respond(ctx context.Context, threadID, requestID string, d protocol.InteractionDecision) error {
-	s, ok := b.Get(threadID)
-	if !ok {
-		return protocol.Errorf(protocol.CodeInteractionNotPending, "no pending interaction %s", requestID)
-	}
-	return s.respond(ctx, requestID, d)
 }
 
 func (b *Backend) Discard(_ context.Context, rec chat.ThreadRecord) error {

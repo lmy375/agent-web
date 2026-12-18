@@ -54,7 +54,7 @@ func TestTerminalSocketRunsCommands(t *testing.T) {
 func TestTerminalRequiresAuthWhenPasswordSet(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
 	work := t.TempDir()
-	cfg := config.Config{RootDir: work, DataDir: t.TempDir(), Password: "secret", AuthTTLS: 60}
+	cfg := config.Config{Config: agentone.Config{RootDir: work, DataDir: t.TempDir()}, Password: "secret", AuthTTLS: 60}
 	svc, err := agentone.New(agentone.Config{RootDir: cfg.RootDir, DataDir: cfg.DataDir})
 	if err != nil {
 		t.Fatalf("open service: %v", err)

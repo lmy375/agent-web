@@ -54,8 +54,8 @@ func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.
 	var env []string
 	if cfg.Active() {
 		patch := filepath.Join(b.workDir(), fmt.Sprintf("probe-%d.yaml", time.Now().UnixNano()))
-		if err := writePatch(patch, providerPatch(cfg)); err != nil {
-			info.UnavailableReason = protocol.Ptr(err.Error())
+		if err := harness.WriteFileAtomic(patch, []byte(providerPatch(cfg)), 0o600); err != nil {
+			info.UnavailableReason = protocol.Ptr("cannot write dsh patch: " + err.Error())
 			return info
 		}
 		defer os.Remove(patch)
@@ -118,33 +118,13 @@ func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.
 // acpProbe runs initialize, session/new and session/close on a throwaway ACP
 // subprocess and returns session/new's configOptions.
 func (b *Backend) acpProbe(ctx context.Context, cwd string, args, env []string) ([]acpConfigOption, error) {
-	proc, err := harness.Start(harness.Spec{
+	proc, err := start(harness.Spec{
 		Name: "dsh acp process", Bin: b.opts.Bin, Args: args, Cwd: cwd, Env: env,
 		MaxLineBytes: maxLineBytes,
-	}, harness.Handlers{
-		OnLine: func(p *harness.Process, line json.RawMessage) {
-			var frame struct {
-				ID     json.RawMessage `json:"id"`
-				Result json.RawMessage `json:"result"`
-				Error  *struct {
-					Code    int    `json:"code"`
-					Message string `json:"message"`
-				} `json:"error"`
-			}
-			if json.Unmarshal(line, &frame) != nil {
-				return
-			}
-			var id string
-			if len(frame.ID) == 0 || json.Unmarshal(frame.ID, &id) != nil {
-				return
-			}
-			if frame.Error != nil {
-				p.Resolve(id, nil, frame.Error.Message)
-				return
-			}
-			p.Resolve(id, frame.Result, "")
-		},
-		OnExit: func(error) {},
+	}, handlers{
+		onNotification: func(string, json.RawMessage) {},
+		onRequest:      func(*process, string, json.RawMessage, json.RawMessage) {},
+		onExit:         func(*process, error) {},
 	})
 	if err != nil {
 		return nil, err
@@ -152,14 +132,9 @@ func (b *Backend) acpProbe(ctx context.Context, cwd string, args, env []string) 
 
 	probeCtx, cancel := context.WithTimeout(ctx, startupTimeout)
 	defer cancel()
-	call := func(method string, params any, timeout time.Duration) (json.RawMessage, error) {
-		return proc.Request(probeCtx, timeout, func(id string) any {
-			return map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}
-		})
-	}
 	finish := func(sessionID string, failure error) error {
 		if sessionID != "" {
-			_, _ = call("session/close", map[string]any{"sessionId": sessionID}, 10*time.Second)
+			_, _ = proc.request(probeCtx, 10*time.Second, "session/close", map[string]any{"sessionId": sessionID})
 		}
 		proc.Stop()
 		if sessionID != "" {
@@ -170,14 +145,14 @@ func (b *Backend) acpProbe(ctx context.Context, cwd string, args, env []string) 
 		return failure
 	}
 
-	if _, err := call("initialize", map[string]any{
+	if _, err := proc.request(probeCtx, startupTimeout, "initialize", map[string]any{
 		"protocolVersion":    1,
 		"clientCapabilities": map[string]any{},
 		"clientInfo":         map[string]any{"name": "agent-web", "version": "1"},
-	}, startupTimeout); err != nil {
+	}); err != nil {
 		return nil, finish("", fmt.Errorf("dsh did not answer initialize: %w", err))
 	}
-	raw, err := call("session/new", map[string]any{"cwd": cwd, "mcpServers": []any{}}, startupTimeout)
+	raw, err := proc.request(probeCtx, startupTimeout, "session/new", map[string]any{"cwd": cwd, "mcpServers": []any{}})
 	if err != nil {
 		return nil, finish("", fmt.Errorf("dsh did not answer session/new: %w", err))
 	}

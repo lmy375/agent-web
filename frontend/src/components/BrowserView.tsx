@@ -22,32 +22,17 @@ type View =
   | { status: 'ready'; kind: 'local' | 'remote'; src: string; url: string }
   | { status: 'error'; reason: BlockReason; url: string }
 
-function asReason(reason: string | undefined): BlockReason {
-  switch (reason) {
-    case 'x_frame_options':
-    case 'frame_ancestors':
-    case 'mixed_content':
-    case 'unreachable':
-      return reason
-    default:
-      return 'frame_ancestors'
-  }
+const blockReasonKeys: Record<BlockReason, TranslationKey> = {
+  x_frame_options: 'browserBlockedFrame',
+  frame_ancestors: 'browserBlockedFrame',
+  mixed_content: 'browserBlockedMixed',
+  unreachable: 'browserUnreachable',
+  invalid: 'browserInvalid',
+  probe_failed: 'browserBlockedFrame',
 }
 
-function reasonKey(reason: BlockReason): TranslationKey {
-  switch (reason) {
-    case 'x_frame_options':
-    case 'frame_ancestors':
-      return 'browserBlockedFrame'
-    case 'mixed_content':
-      return 'browserBlockedMixed'
-    case 'unreachable':
-      return 'browserUnreachable'
-    case 'invalid':
-      return 'browserInvalid'
-    default:
-      return 'browserBlockedFrame'
-  }
+function asReason(reason: string | undefined): BlockReason {
+  return reason && Object.hasOwn(blockReasonKeys, reason) ? (reason as BlockReason) : 'frame_ancestors'
 }
 
 /** An iframe with an address bar. Local pages go through the preview route
@@ -209,7 +194,7 @@ export function BrowserView({ root }: { root: string }) {
             <Globe size={26} strokeWidth={1.3} className="text-ink-faint" />
             <p className="text-[13px] font-medium">{t('browserErrorTitle')}</p>
             <p className="max-w-xs text-xs leading-relaxed text-ink-soft">
-              {view.reason === 'probe_failed' && probeError ? formatError(probeError) : t(reasonKey(view.reason))}
+              {view.reason === 'probe_failed' && probeError ? formatError(probeError) : t(blockReasonKeys[view.reason])}
             </p>
             {view.reason !== 'invalid' && view.url && (
               <>

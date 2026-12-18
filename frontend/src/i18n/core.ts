@@ -6,6 +6,10 @@ export type Params = Record<string, string | number>
 /** A thrown error or a server error record rendered without being thrown. */
 export type DisplayError = Error | string | { code?: string; message: string }
 export const localeTag: Record<Locale, string> = { en: 'en-US', zh: 'zh-CN' }
+export const LOCALE_OPTIONS: { value: Locale; label: string }[] = [
+  { value: 'zh', label: '中文' },
+  { value: 'en', label: 'English' },
+]
 export const messages = { en, zh }
 export type { TranslationKey }
 

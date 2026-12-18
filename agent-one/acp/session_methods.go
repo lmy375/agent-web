@@ -6,7 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lmy375/agent-web/agent-one"
+	"github.com/lmy375/agent-web/agent-one/chat"
+	"github.com/lmy375/agent-web/agent-one/protocol"
 )
 
 func (b *bridge) handleNewSession(ctx context.Context, raw json.RawMessage) (any, func(), *rpcError) {
@@ -26,11 +27,11 @@ func (b *bridge) handleNewSession(ctx context.Context, raw json.RawMessage) (any
 			return nil, nil, invalidParams(fmt.Errorf("_meta: %w", err))
 		}
 	}
-	selected := meta
+	selected := agentSelection{Agent: meta.Agent, Options: meta.Options}
 	if meta.AgentOne != nil {
 		selected = *meta.AgentOne
 	}
-	kind := agentone.AgentKind(selected.Agent)
+	kind := protocol.AgentKind(selected.Agent)
 	descriptors := b.svc.DescribeAgents(ctx)
 	if kind == "" {
 		kind = b.opts.DefaultAgent
@@ -40,16 +41,16 @@ func (b *bridge) handleNewSession(ctx context.Context, raw json.RawMessage) (any
 	}
 	desc, ok := findDescriptor(descriptors, kind)
 	if !ok {
-		return nil, nil, rpcErrorFrom(agentone.Errorf(agentone.CodeAgentUnavailable, "agent %q is not configured", kind))
+		return nil, nil, rpcErrorFrom(protocol.Errorf(protocol.CodeAgentUnavailable, "agent %q is not configured", kind))
 	}
 	if desc.Runtime.UnavailableReason != nil {
-		return nil, nil, rpcErrorFrom(agentone.Errorf(agentone.CodeAgentUnavailable, "agent %q is unavailable: %s", kind, *desc.Runtime.UnavailableReason))
+		return nil, nil, rpcErrorFrom(protocol.Errorf(protocol.CodeAgentUnavailable, "agent %q is unavailable: %s", kind, *desc.Runtime.UnavailableReason))
 	}
-	options := agentone.ThreadOptions{}
+	options := protocol.ThreadOptions{}
 	if selected.Options != nil {
 		options = *selected.Options
 	}
-	summary, err := b.svc.CreateThread(ctx, agentone.CreateThreadRequest{
+	summary, err := b.svc.CreateThread(ctx, protocol.CreateThreadRequest{
 		AgentKind: kind,
 		Cwd:       params.Cwd,
 		Options:   options,
@@ -66,7 +67,7 @@ func (b *bridge) handleNewSession(ctx context.Context, raw json.RawMessage) (any
 	return newSessionResult{SessionID: summary.ThreadID, ConfigOptions: configOptions}, after, nil
 }
 
-func pickDefaultAgent(descriptors []agentone.AgentDescriptor) agentone.AgentKind {
+func pickDefaultAgent(descriptors []protocol.AgentDescriptor) protocol.AgentKind {
 	for _, desc := range descriptors {
 		if desc.Runtime.UnavailableReason == nil {
 			return desc.Kind
@@ -78,29 +79,29 @@ func pickDefaultAgent(descriptors []agentone.AgentDescriptor) agentone.AgentKind
 	return ""
 }
 
-func findDescriptor(descriptors []agentone.AgentDescriptor, kind agentone.AgentKind) (agentone.AgentDescriptor, bool) {
+func findDescriptor(descriptors []protocol.AgentDescriptor, kind protocol.AgentKind) (protocol.AgentDescriptor, bool) {
 	for _, desc := range descriptors {
 		if desc.Kind == kind {
 			return desc, true
 		}
 	}
-	return agentone.AgentDescriptor{}, false
+	return protocol.AgentDescriptor{}, false
 }
 
-func (b *bridge) existingSession(raw json.RawMessage) (agentone.ThreadDetail, *session, *rpcError) {
+func (b *bridge) existingSession(raw json.RawMessage) (protocol.ThreadDetail, *session, *rpcError) {
 	var params loadSessionParams
 	if err := json.Unmarshal(raw, &params); err != nil {
-		return agentone.ThreadDetail{}, nil, invalidParams(err)
+		return protocol.ThreadDetail{}, nil, invalidParams(err)
 	}
 	if len(params.McpServers) > 0 {
-		return agentone.ThreadDetail{}, nil, &rpcError{Code: codeInvalidParams, Message: "mcpServers are not supported by agent-one; configure MCP servers in the underlying agent"}
+		return protocol.ThreadDetail{}, nil, &rpcError{Code: codeInvalidParams, Message: "mcpServers are not supported by agent-one; configure MCP servers in the underlying agent"}
 	}
 	detail, err := b.svc.GetThread(params.SessionID)
 	if err != nil {
-		return agentone.ThreadDetail{}, nil, rpcErrorFrom(err)
+		return protocol.ThreadDetail{}, nil, rpcErrorFrom(err)
 	}
 	if err := checkSessionCwd(detail.Summary.Cwd, params.Cwd); err != nil {
-		return agentone.ThreadDetail{}, nil, rpcErrorFrom(err)
+		return protocol.ThreadDetail{}, nil, rpcErrorFrom(err)
 	}
 	s := b.attachSession(detail.Summary.ThreadID, detail.Summary.AgentKind, detail.Summary.Cwd)
 	return detail, s, nil
@@ -133,12 +134,12 @@ func checkSessionCwd(stored, requested string) error {
 	if requested == "" {
 		return nil
 	}
-	cwd, err := agentone.ValidateCwd(requested)
+	cwd, err := chat.ValidateCwd(requested)
 	if err != nil {
 		return err
 	}
 	if stored != "" && stored != cwd {
-		return agentone.Errorf(agentone.CodeCwdInvalid, "cwd %s does not match session cwd %s", cwd, stored)
+		return protocol.Errorf(protocol.CodeCwdInvalid, "cwd %s does not match session cwd %s", cwd, stored)
 	}
 	return nil
 }
@@ -152,7 +153,7 @@ func (b *bridge) handleListSessions(raw json.RawMessage) (any, func(), *rpcError
 	}
 	filterCwd := ""
 	if params.Cwd != nil && *params.Cwd != "" {
-		cwd, err := agentone.ValidateCwd(*params.Cwd)
+		cwd, err := chat.ValidateCwd(*params.Cwd)
 		if err != nil {
 			return nil, nil, rpcErrorFrom(err)
 		}

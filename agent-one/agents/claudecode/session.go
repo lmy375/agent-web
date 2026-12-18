@@ -48,9 +48,6 @@ type session struct {
 }
 
 func newSession(threadID string, deps chat.Deps, launcher func(chat.ThreadRecord, bool, protocol.ModelConfig) launch, selectedModel func(string, string) string, modelConfig func() protocol.ModelConfig) *session {
-	if modelConfig == nil {
-		modelConfig = func() protocol.ModelConfig { return protocol.ModelConfig{} }
-	}
 	return &session{
 		Live:            harness.NewLive[process](threadID, deps),
 		launcher:        launcher,
@@ -84,18 +81,10 @@ func (s *session) settle() {
 func (s *session) LiveState() chat.LiveState {
 	s.Mu.Lock()
 	defer s.Mu.Unlock()
-	requests := make([]protocol.InteractionRequest, 0, len(s.pending))
-	for _, p := range s.pending {
-		requests = append(requests, p.request)
-	}
+	requests := harness.PendingRequests(s.pending, func(p *pending) protocol.InteractionRequest { return p.request })
 	tasks := make([]protocol.BackgroundTask, len(s.backgroundTasks))
 	copy(tasks, s.backgroundTasks)
-	var usage *protocol.Usage
-	if !s.TurnStarted.IsZero() {
-		spent := s.spent()
-		usage = &spent
-	}
-	state := s.Thread.Live(requests, usage)
+	state := s.Thread.Live(requests, s.TurnUsage(s.spent))
 	state.BackgroundTasks = tasks
 	return state
 }
@@ -202,11 +191,11 @@ func (s *session) setBackgroundTasks(tasks []protocol.BackgroundTask) {
 
 func (s *session) prompt(ctx context.Context, rec chat.ThreadRecord, cmd protocol.ClientCommand) error {
 	s.Mu.Lock()
-	if s.Running {
-		s.Mu.Unlock()
+	busy := !s.TurnStarted.IsZero()
+	s.Mu.Unlock()
+	if busy {
 		return protocol.Errorf(protocol.CodeThreadBusy, "a turn is already running")
 	}
-	s.Mu.Unlock()
 
 	if err := s.ensureRunning(ctx, rec); err != nil {
 		return err
@@ -214,15 +203,19 @@ func (s *session) prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 
 	blocks := promptBlocks(cmd)
 	s.Mu.Lock()
-	s.Turn, s.Running = cmd.ClientMessageID, true
-	s.Interrupted = false
-	s.TurnStarted = time.Now().UTC()
+	if !s.ClaimTurn(cmd.ClientMessageID) {
+		s.Mu.Unlock()
+		return protocol.Errorf(protocol.CodeThreadBusy, "a turn is already running")
+	}
 	s.turnUsage = map[string]protocol.Usage{}
 	started := s.TurnStarted
 	s.LastActive = time.Now()
 	proc := s.Proc
 	s.Mu.Unlock()
 	if proc == nil {
+		s.Mu.Lock()
+		s.AbandonTurn()
+		s.Mu.Unlock()
 		return protocol.Errorf(protocol.CodeAgentUnavailable, "the claude process is gone")
 	}
 
@@ -234,8 +227,7 @@ func (s *session) prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 	}
 	if err := proc.Send(message); err != nil {
 		s.Mu.Lock()
-		s.Turn, s.Running = "", false
-		s.TurnStarted = time.Time{}
+		s.AbandonTurn()
 		s.Mu.Unlock()
 		return protocol.Errorf(protocol.CodeAgentUnavailable, "%v", err)
 	}
@@ -267,9 +259,9 @@ func promptBlocks(cmd protocol.ClientCommand) []any {
 	return blocks
 }
 
-func (s *session) interrupt(ctx context.Context) error {
+func (s *session) Interrupt(ctx context.Context) error {
 	s.Mu.Lock()
-	proc, running := s.Proc, s.Running
+	proc, running := s.Proc, !s.TurnStarted.IsZero()
 	if running {
 		s.Interrupted = true
 	}
@@ -323,7 +315,7 @@ func (s *session) applyOptions(ctx context.Context, rec chat.ThreadRecord) error
 	return nil
 }
 
-func (s *session) respond(requestID string, decision protocol.InteractionDecision) error {
+func (s *session) Respond(_ context.Context, requestID string, decision protocol.InteractionDecision) error {
 	// The send happens under Mu so resolveAllPending cannot close the channel
 	// between the lookup and the hand-off.
 	s.Mu.Lock()
@@ -376,7 +368,7 @@ func (s *session) onControlRequest(requestID, subtype string, payload json.RawMe
 		decision, answered := <-p.answered
 		s.Mu.Lock()
 		delete(s.pending, requestID)
-		stillRunning := s.Running
+		stillRunning := !s.TurnStarted.IsZero()
 		s.Mu.Unlock()
 
 		if !answered {
@@ -437,12 +429,10 @@ func (s *session) onMessage(kind string, raw json.RawMessage) {
 // an empty client_message_id saying it was not the owner's.
 func (s *session) openTurn() {
 	s.Mu.Lock()
-	if s.Running {
+	if !s.ClaimTurn("") {
 		s.Mu.Unlock()
 		return
 	}
-	s.Turn, s.Running = "", true
-	s.TurnStarted = time.Now().UTC()
 	s.turnUsage = map[string]protocol.Usage{}
 	started := s.TurnStarted
 	s.Mu.Unlock()
@@ -537,7 +527,7 @@ func (s *session) onAssistant(raw json.RawMessage) {
 	whole := make([]protocol.ContentBlock, 0, len(settled)+len(blocks))
 	whole = append(append(whole, settled...), contentBlocks(blocks)...)
 	s.assembled[env.Message.ID] = whole
-	turn, running := s.Turn, s.Running
+	turn, running := s.Turn, !s.TurnStarted.IsZero()
 	var spent *protocol.Usage
 	if reported := usage(env.Message.Usage); reported != nil && running {
 		s.turnUsage[env.Message.ID] = *reported
@@ -583,8 +573,7 @@ func (s *session) onResult(raw json.RawMessage) {
 	s.resolveAllPending()
 
 	s.Mu.Lock()
-	turn, interrupted := s.Turn, s.Interrupted
-	s.Turn, s.Running, s.Interrupted = "", false, false
+	interrupted := s.Interrupted
 	summary := turnSummary(result, interrupted)
 	// The CLI's result line is the authority on what the whole turn cost; the
 	// per-message totals only carry the count while it is still running.
@@ -592,13 +581,16 @@ func (s *session) onResult(raw json.RawMessage) {
 		spent := s.spent()
 		summary.Usage = &spent
 	}
-	summary.StartedAt, summary.FinishedAt = s.TurnStarted, time.Now().UTC()
-	s.TurnStarted = time.Time{}
-	s.turnUsage = map[string]protocol.Usage{}
-	s.LastTurn = &summary
-	// Every message of the turn is complete; nothing is left to append to.
-	s.assembled = map[string][]protocol.ContentBlock{}
+	turn, summary, ok := s.EndTurn(summary, time.Now().UTC())
+	if ok {
+		s.turnUsage = map[string]protocol.Usage{}
+		// Every message of the turn is complete; nothing is left to append to.
+		s.assembled = map[string][]protocol.ContentBlock{}
+	}
 	s.Mu.Unlock()
+	if !ok {
+		return
+	}
 
 	if code, message, failed := resultError(result); failed && !interrupted {
 		s.Publish(protocol.StreamError(s.ThreadID, code, message, false))
@@ -724,7 +716,7 @@ func (s *session) onSystem(raw json.RawMessage) {
 		// Between turns the set is what decides whether the thread is still
 		// working; during one the turn already says so.
 		s.Mu.Lock()
-		running := s.Running
+		running := !s.TurnStarted.IsZero()
 		s.Mu.Unlock()
 		if !running {
 			s.settle()

@@ -286,7 +286,7 @@ func (b *Backend) forgetPending(threadID string, t *thread, properties json.RawM
 	t.Mu.Lock()
 	_, waiting := t.pending[requestID]
 	delete(t.pending, requestID)
-	running := t.Turn != ""
+	running := !t.TurnStarted.IsZero()
 	t.Mu.Unlock()
 	if !waiting {
 		return

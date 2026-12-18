@@ -22,10 +22,10 @@ import (
 // file and terminal routes do not start any agent.
 func newFileServer(t *testing.T, work string) *httptest.Server {
 	t.Helper()
-	cfg := config.Config{
+	cfg := config.Config{Config: agentone.Config{
 		RootDir: work,
 		DataDir: t.TempDir(),
-	}
+	}}
 	svc, err := agentone.New(agentone.Config{RootDir: cfg.RootDir, DataDir: cfg.DataDir})
 	if err != nil {
 		t.Fatalf("open service: %v", err)

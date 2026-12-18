@@ -13,29 +13,26 @@ func ClassifyError(code, message string, status int) protocol.StreamErrorCode {
 	upper := strings.ToUpper(code)
 	lower := strings.ToLower(message)
 	switch {
-	case strings.Contains(upper, "RATE") || strings.Contains(upper, "OVERLOAD") ||
-		strings.Contains(upper, "BUSY") || status == 429 || status == 529:
+	case status == 429 || status == 529 ||
+		containsAny(upper, "RATE", "OVERLOAD", "BUSY") ||
+		containsAny(lower, "rate limit", "rate_limit", "429", "overloaded", "too many requests", "usage limit"):
 		return protocol.ErrRateLimited
-	case strings.Contains(upper, "CONTEXT") || strings.Contains(upper, "TOKEN_LIMIT") ||
-		strings.Contains(upper, "MAX_TOKENS"):
+	case containsAny(upper, "CONTEXT", "TOKEN_LIMIT", "MAX_TOKENS") ||
+		containsAny(lower, "context", "too long", "exceeds", "max_tokens"):
 		return protocol.ErrContextOverflow
-	case strings.Contains(upper, "AUTH") || strings.Contains(upper, "CREDENTIAL") ||
-		strings.Contains(upper, "API_KEY") || strings.Contains(upper, "UNAUTHORIZED") ||
-		strings.Contains(upper, "FORBIDDEN") || strings.Contains(upper, "QUOTA") ||
-		strings.Contains(upper, "BALANCE") || status == 401 || status == 403:
-		return protocol.ErrCredential
-	case strings.Contains(lower, "rate limit"), strings.Contains(lower, "rate_limit"),
-		strings.Contains(lower, "429"), strings.Contains(lower, "overloaded"),
-		strings.Contains(lower, "too many requests"), strings.Contains(lower, "usage limit"):
-		return protocol.ErrRateLimited
-	case strings.Contains(lower, "context"), strings.Contains(lower, "too long"),
-		strings.Contains(lower, "exceeds"), strings.Contains(lower, "max_tokens"):
-		return protocol.ErrContextOverflow
-	case strings.Contains(lower, "401"), strings.Contains(lower, "unauthorized"),
-		strings.Contains(lower, "api key"), strings.Contains(lower, "credential"),
-		strings.Contains(lower, "authenticat"), strings.Contains(lower, "oauth"),
-		strings.Contains(lower, "login"), strings.Contains(lower, "auth"):
+	case status == 401 || status == 403 ||
+		containsAny(upper, "AUTH", "CREDENTIAL", "API_KEY", "UNAUTHORIZED", "FORBIDDEN", "QUOTA", "BALANCE") ||
+		containsAny(lower, "401", "unauthorized", "api key", "credential", "authenticat", "oauth", "login", "auth"):
 		return protocol.ErrCredential
 	}
 	return protocol.ErrOther
+}
+
+func containsAny(text string, needles ...string) bool {
+	for _, needle := range needles {
+		if strings.Contains(text, needle) {
+			return true
+		}
+	}
+	return false
 }

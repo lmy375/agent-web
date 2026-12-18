@@ -14,20 +14,22 @@ import (
 	"sync/atomic"
 
 	"github.com/lmy375/agent-web/agent-one"
+	"github.com/lmy375/agent-web/agent-one/chat"
+	"github.com/lmy375/agent-web/agent-one/protocol"
 )
 
 // Options configures the ACP bridge.
 type Options struct {
 	// DefaultAgent is used when a client creates a session without choosing
 	// one in _meta.agent-one.agent. Empty picks the first available kind.
-	DefaultAgent agentone.AgentKind
+	DefaultAgent protocol.AgentKind
 	// Version is reported as agentInfo.version.
 	Version string
 }
 
 // Serve speaks ACP over in and out until in reaches EOF or ctx is cancelled.
 // stdout of the process should be reserved for out; diagnostics go to stderr.
-func Serve(ctx context.Context, svc *agentone.Service, opts Options, in io.Reader, out io.Writer) error {
+func Serve(ctx context.Context, svc *chat.Service, opts Options, in io.Reader, out io.Writer) error {
 	if opts.Version == "" {
 		opts.Version = agentone.Version
 	}
@@ -49,7 +51,7 @@ func Serve(ctx context.Context, svc *agentone.Service, opts Options, in io.Reade
 }
 
 type bridge struct {
-	svc    *agentone.Service
+	svc    *chat.Service
 	opts   Options
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -196,7 +198,7 @@ func (b *bridge) session(threadID string) *session {
 	return b.sessions[threadID]
 }
 
-func (b *bridge) attachSession(threadID string, kind agentone.AgentKind, cwd string) *session {
+func (b *bridge) attachSession(threadID string, kind protocol.AgentKind, cwd string) *session {
 	b.mu.Lock()
 	if existing := b.sessions[threadID]; existing != nil {
 		b.mu.Unlock()
@@ -304,7 +306,7 @@ func (b *bridge) notify(sessionID string, update any) {
 // notifyEvent serializes an agent-one session update event directly as ACP's
 // update object: type becomes sessionUpdate, the envelope fields are dropped,
 // and every payload field including _meta is carried over unchanged.
-func (b *bridge) notifyEvent(sessionID string, event agentone.ServerEvent) {
+func (b *bridge) notifyEvent(sessionID string, event protocol.ServerEvent) {
 	payload, err := json.Marshal(event)
 	if err != nil {
 		log.Printf("agent-one acp: encode event failed: %v", err)
@@ -318,7 +320,7 @@ func (b *bridge) notifyEvent(sessionID string, event agentone.ServerEvent) {
 	delete(update, "type")
 	delete(update, "ts")
 	delete(update, "thread_id")
-	kind, _ := json.Marshal(agentone.EventType(event))
+	kind, _ := json.Marshal(protocol.EventType(event))
 	update["sessionUpdate"] = kind
 	b.notify(sessionID, update)
 }
@@ -326,7 +328,7 @@ func (b *bridge) notifyEvent(sessionID string, event agentone.ServerEvent) {
 // notifyExtension sends an agent-one event that ACP has no session update
 // variant for as an underscore-prefixed custom notification. ACP clients that
 // do not know the method ignore it.
-func (b *bridge) notifyExtension(sessionID string, event agentone.ServerEvent) {
+func (b *bridge) notifyExtension(sessionID string, event protocol.ServerEvent) {
 	payload, err := json.Marshal(event)
 	if err != nil {
 		log.Printf("agent-one acp: encode extension event failed: %v", err)
@@ -351,18 +353,18 @@ func invalidParams(err error) *rpcError {
 }
 
 func rpcErrorFrom(err error) *rpcError {
-	var appErr *agentone.Error
+	var appErr *protocol.Error
 	if errors.As(err, &appErr) {
 		code := codeInternalError
 		switch appErr.Code {
-		case agentone.CodeBadRequest, agentone.CodeCwdInvalid, agentone.CodeOptionInvalid,
-			agentone.CodeTooManyImages, agentone.CodeImageTooLarge, agentone.CodeCursorInvalid:
+		case protocol.CodeBadRequest, protocol.CodeCwdInvalid, protocol.CodeOptionInvalid,
+			protocol.CodeTooManyImages, protocol.CodeImageTooLarge, protocol.CodeCursorInvalid:
 			code = codeInvalidParams
-		case agentone.CodeThreadNotFound, agentone.CodeTaskNotFound:
+		case protocol.CodeThreadNotFound, protocol.CodeTaskNotFound:
 			code = codeResourceNotFound
-		case agentone.CodeThreadBusy, agentone.CodeAgentUnavailable, agentone.CodeCapabilityUnsupported,
-			agentone.CodeNoRunningTurn, agentone.CodeInteractionNotPending, agentone.CodeDecisionMismatch,
-			agentone.CodeClientMessageConflict:
+		case protocol.CodeThreadBusy, protocol.CodeAgentUnavailable, protocol.CodeCapabilityUnsupported,
+			protocol.CodeNoRunningTurn, protocol.CodeInteractionNotPending, protocol.CodeDecisionMismatch,
+			protocol.CodeClientMessageConflict:
 			code = codeAuthRequired
 		}
 		return &rpcError{Code: code, Message: appErr.Message}

@@ -8,8 +8,8 @@ import { AgentMark } from './AgentMark'
 import { DirectoryPicker } from './DirectoryPicker'
 import { Button } from './ui/button'
 import { Picker } from './ui/field'
-import { displayGroups, modelChoices, settingValue } from '@/lib/descriptors'
-import { cn } from '@/lib/utils'
+import { modelChoices, settingValue } from '@/lib/descriptors'
+import { cn, displayGroup } from '@/lib/utils'
 
 /** Choosing an agent, its options and a directory is the whole of starting a
  *  thread; every option here is read from the chosen agent's descriptor, and
@@ -28,7 +28,6 @@ export function NewThread({ onClose, initialCwd }: { onClose: () => void; initia
   // than copied into state on arrival.
   const kind = chosen ?? agents.find((a) => !a.runtime.unavailable_reason)?.kind ?? null
   const cwd = picked ?? initialCwd ?? config?.root_dir ?? ''
-  const setCwd = setPicked
 
   function setKind(next: AgentKind) {
     setChosen(next)
@@ -39,7 +38,7 @@ export function NewThread({ onClose, initialCwd }: { onClose: () => void; initia
   const descriptor = agents.find((a) => a.kind === kind)
   const defaults = descriptor?.runtime.defaults
   const model = overrides.model ?? defaults?.model ?? ''
-  const groups = displayGroups(descriptor?.runtime.groups ?? [])
+  const groups = (descriptor?.runtime.groups ?? []).map(displayGroup)
   const modelOptions = modelChoices(descriptor?.runtime.models ?? [], t)
   // An agent that names no default model lets the harness decide, and that has
   // to stay reachable once something else has been chosen.
@@ -125,7 +124,7 @@ export function NewThread({ onClose, initialCwd }: { onClose: () => void; initia
 
         <div className="mt-4">
           <div className="mb-1.5 text-xs text-ink-soft">{t('workingDirectory')}</div>
-          <DirectoryPicker value={cwd} home={config?.home_dir ?? null} onChange={setCwd} />
+          <DirectoryPicker value={cwd} home={config?.home_dir ?? null} onChange={setPicked} />
         </div>
 
         {problem && <div className="mt-2 text-xs text-failed">{formatError(problem)}</div>}

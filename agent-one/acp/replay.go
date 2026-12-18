@@ -3,10 +3,10 @@ package acp
 import (
 	"context"
 
-	"github.com/lmy375/agent-web/agent-one"
+	"github.com/lmy375/agent-web/agent-one/protocol"
 )
 
-func (s *session) sendCommands(commands []agentone.SlashCommandInfo) {
+func (s *session) sendCommands(commands []protocol.SlashCommandInfo) {
 	if len(commands) == 0 {
 		return
 	}
@@ -24,7 +24,7 @@ func (s *session) sendCommands(commands []agentone.SlashCommandInfo) {
 	})
 }
 
-func (s *session) sendSessionInfo(summary agentone.ThreadSummary) {
+func (s *session) sendSessionInfo(summary protocol.ThreadSummary) {
 	if summary.Title == nil {
 		return
 	}
@@ -50,13 +50,13 @@ func (s *session) replayTranscript(ctx context.Context) error {
 	return nil
 }
 
-func (s *session) replayEntry(entry agentone.TranscriptEntry) {
+func (s *session) replayEntry(entry protocol.TranscriptEntry) {
 	switch e := entry.(type) {
-	case agentone.UserMessageEvent:
+	case protocol.UserMessageEvent:
 		s.emitUserMessage(e)
-	case agentone.AssistantMessageEvent:
+	case protocol.AssistantMessageEvent:
 		s.expandAssistantBlocks(e.MessageID, e.Blocks, e.ParentToolUseID, nil)
-	case agentone.ToolResultEvent:
+	case protocol.ToolResultEvent:
 		s.bridge.notifyEvent(s.threadID, e)
 	}
 }

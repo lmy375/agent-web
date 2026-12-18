@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/lmy375/agent-web/agent-one"
+	"github.com/lmy375/agent-web/agent-one/protocol"
 )
 
 func (b *bridge) handleSetConfigOption(ctx context.Context, raw json.RawMessage) (any, func(), *rpcError) {
@@ -15,15 +15,15 @@ func (b *bridge) handleSetConfigOption(ctx context.Context, raw json.RawMessage)
 	if b.session(params.SessionID) == nil {
 		return nil, nil, &rpcError{Code: codeResourceNotFound, Message: "unknown session: " + params.SessionID}
 	}
-	options := agentone.ThreadOptions{}
+	options := protocol.ThreadOptions{}
 	if params.ConfigID == "model" {
 		value := params.Value
 		options.Model = &value
 	} else {
 		options.Set(params.ConfigID, params.Value)
 	}
-	if err := b.svc.Handle(ctx, params.SessionID, agentone.ClientCommand{
-		Type:    agentone.CmdSetOptions,
+	if err := b.svc.Handle(ctx, params.SessionID, protocol.ClientCommand{
+		Type:    protocol.CmdSetOptions,
 		Options: options,
 	}); err != nil {
 		return nil, nil, rpcErrorFrom(err)
@@ -34,12 +34,12 @@ func (b *bridge) handleSetConfigOption(ctx context.Context, raw json.RawMessage)
 	}
 	desc, ok := findDescriptor(b.svc.DescribeAgents(ctx), detail.Summary.AgentKind)
 	if !ok {
-		return nil, nil, rpcErrorFrom(agentone.Errorf(agentone.CodeThreadNotFound, "agent %q is not configured", detail.Summary.AgentKind))
+		return nil, nil, rpcErrorFrom(protocol.Errorf(protocol.CodeThreadNotFound, "agent %q is not configured", detail.Summary.AgentKind))
 	}
 	return setConfigOptionResult{ConfigOptions: buildConfigOptions(desc.Runtime, detail.Summary.Options)}, nil, nil
 }
 
-func buildConfigOptions(runtime agentone.AgentRuntimeInfo, options agentone.ThreadOptions) []configOption {
+func buildConfigOptions(runtime protocol.AgentRuntimeInfo, options protocol.ThreadOptions) []configOption {
 	configs := make([]configOption, 0, 1+len(runtime.Groups))
 	if len(runtime.Models) > 0 {
 		current := ""
@@ -90,7 +90,7 @@ func buildConfigOptions(runtime agentone.AgentRuntimeInfo, options agentone.Thre
 			current = group.Options[0].Value
 		}
 		category := "_settings"
-		if group.Placement == agentone.PlacementReasoning {
+		if group.Placement == protocol.PlacementReasoning {
 			category = "thought_level"
 		}
 		configs = append(configs, configOption{

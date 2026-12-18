@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/lmy375/agent-web/agent-one"
+	"github.com/lmy375/agent-web/agent-one/protocol"
 )
 
 const protocolVersion = 1
@@ -103,9 +103,9 @@ type permissionOption struct {
 }
 
 type requestPermissionParams struct {
-	SessionID string                         `json:"sessionId"`
-	ToolCall  agentone.ToolCallUpdatePayload `json:"toolCall"`
-	Options   []permissionOption             `json:"options"`
+	SessionID string                   `json:"sessionId"`
+	ToolCall  protocol.ToolCallPayload `json:"toolCall"`
+	Options   []permissionOption       `json:"options"`
 }
 
 type permissionOutcome struct {
@@ -139,10 +139,15 @@ type newSessionParams struct {
 	Meta       json.RawMessage   `json:"_meta"`
 }
 
+type agentSelection struct {
+	Agent   string                  `json:"agent"`
+	Options *protocol.ThreadOptions `json:"options"`
+}
+
 type newSessionMeta struct {
 	Agent    string                  `json:"agent"`
-	Options  *agentone.ThreadOptions `json:"options"`
-	AgentOne *newSessionMeta         `json:"agent-one"`
+	Options  *protocol.ThreadOptions `json:"options"`
+	AgentOne *agentSelection         `json:"agent-one"`
 }
 
 type newSessionResult struct {

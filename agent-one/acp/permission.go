@@ -7,20 +7,20 @@ import (
 	"log"
 	"strings"
 
-	"github.com/lmy375/agent-web/agent-one"
+	"github.com/lmy375/agent-web/agent-one/protocol"
 )
 
 type interactionPlan struct {
-	toolCall  agentone.ToolCallUpdatePayload
+	toolCall  protocol.ToolCallPayload
 	options   []permissionOption
-	decisions map[string]agentone.InteractionDecision
+	decisions map[string]protocol.InteractionDecision
 }
 
-func (s *session) answerInteraction(t *turn, request agentone.InteractionRequest) {
+func (s *session) answerInteraction(t *turn, request protocol.InteractionRequest) {
 	plan, ok := interactionPlanFor(request)
 	if !ok {
-		s.respondInteraction(t, request.RequestID, agentone.InteractionDecision{
-			Type:    agentone.DecisionDeny,
+		s.respondInteraction(t, request.RequestID, protocol.InteractionDecision{
+			Type:    protocol.DecisionDeny,
 			Message: "agent-one ACP bridge cannot present this interaction to the client",
 		})
 		return
@@ -33,8 +33,8 @@ func (s *session) answerInteraction(t *turn, request agentone.InteractionRequest
 	if rpcErr != nil {
 		return
 	}
-	decision := agentone.InteractionDecision{
-		Type:      agentone.DecisionDeny,
+	decision := protocol.InteractionDecision{
+		Type:      protocol.DecisionDeny,
 		Message:   "cancelled",
 		Interrupt: true,
 	}
@@ -48,8 +48,8 @@ func (s *session) answerInteraction(t *turn, request agentone.InteractionRequest
 		if selected, found := plan.decisions[outcome.Outcome.OptionID]; found {
 			decision = selected
 		} else {
-			decision = agentone.InteractionDecision{
-				Type:    agentone.DecisionDeny,
+			decision = protocol.InteractionDecision{
+				Type:    protocol.DecisionDeny,
 				Message: "unknown permission option " + outcome.Outcome.OptionID,
 			}
 		}
@@ -62,35 +62,35 @@ func (s *session) answerInteraction(t *turn, request agentone.InteractionRequest
 	s.respondInteraction(t, request.RequestID, decision)
 }
 
-func (s *session) respondInteraction(t *turn, requestID string, decision agentone.InteractionDecision) {
-	err := s.bridge.svc.Handle(t.ctx, s.threadID, agentone.ClientCommand{
-		Type:      agentone.CmdInteractionResponse,
+func (s *session) respondInteraction(t *turn, requestID string, decision protocol.InteractionDecision) {
+	err := s.bridge.svc.Handle(t.ctx, s.threadID, protocol.ClientCommand{
+		Type:      protocol.CmdInteractionResponse,
 		RequestID: requestID,
 		Decision:  decision,
 	})
 	if err == nil {
 		return
 	}
-	var appErr *agentone.Error
-	if errors.As(err, &appErr) && appErr.Code == agentone.CodeInteractionNotPending {
+	var appErr *protocol.Error
+	if errors.As(err, &appErr) && appErr.Code == protocol.CodeInteractionNotPending {
 		return
 	}
 	log.Printf("agent-one acp: interaction response failed: %v", err)
 }
 
-func interactionPlanFor(request agentone.InteractionRequest) (interactionPlan, bool) {
+func interactionPlanFor(request protocol.InteractionRequest) (interactionPlan, bool) {
 	switch payload := request.Payload.(type) {
-	case agentone.PermissionPayload:
+	case protocol.PermissionPayload:
 		return permissionPlan(request, payload), true
-	case agentone.PlanPayload:
+	case protocol.PlanPayload:
 		return planPlan(request, payload), true
-	case agentone.QuestionPayload:
+	case protocol.QuestionPayload:
 		return questionPlan(request, payload)
 	}
 	return interactionPlan{}, false
 }
 
-func permissionPlan(request agentone.InteractionRequest, payload agentone.PermissionPayload) interactionPlan {
+func permissionPlan(request protocol.InteractionRequest, payload protocol.PermissionPayload) interactionPlan {
 	toolCallID := payload.ToolUseID
 	if toolCallID == "" {
 		toolCallID = request.RequestID
@@ -100,17 +100,17 @@ func permissionPlan(request agentone.InteractionRequest, payload agentone.Permis
 		title = "Permission request"
 	}
 	plan := interactionPlan{
-		toolCall: agentone.ToolCallUpdatePayload{
+		toolCall: protocol.ToolCallPayload{
 			ToolCallID: toolCallID,
 			Title:      &title,
-			Kind:       agentone.ACPToolKind(payload.ToolKind),
-			Status:     agentone.ToolCallPending,
+			Kind:       protocol.ACPToolKind(payload.ToolKind),
+			Status:     protocol.ToolCallPending,
 			RawInput:   rawJSONObject(payload.ToolInput),
 		},
-		decisions: map[string]agentone.InteractionDecision{},
+		decisions: map[string]protocol.InteractionDecision{},
 	}
 	plan.options = append(plan.options, permissionOption{OptionID: "allow_once", Name: "Allow once", Kind: "allow_once"})
-	plan.decisions["allow_once"] = agentone.InteractionDecision{Type: agentone.DecisionAllow}
+	plan.decisions["allow_once"] = protocol.InteractionDecision{Type: protocol.DecisionAllow}
 	for i := range payload.Suggestions {
 		suggestion := payload.Suggestions[i]
 		optionID := fmt.Sprintf("allow_always_%d", i)
@@ -119,38 +119,38 @@ func permissionPlan(request agentone.InteractionRequest, payload agentone.Permis
 			name = "Always allow: " + suggestion.Rule
 		}
 		plan.options = append(plan.options, permissionOption{OptionID: optionID, Name: name, Kind: "allow_always"})
-		plan.decisions[optionID] = agentone.InteractionDecision{
-			Type:     agentone.DecisionAllow,
+		plan.decisions[optionID] = protocol.InteractionDecision{
+			Type:     protocol.DecisionAllow,
 			Remember: &suggestion,
 		}
 	}
 	plan.options = append(plan.options, permissionOption{OptionID: "reject_once", Name: "Reject", Kind: "reject_once"})
-	plan.decisions["reject_once"] = agentone.InteractionDecision{Type: agentone.DecisionDeny, Message: "denied by user"}
+	plan.decisions["reject_once"] = protocol.InteractionDecision{Type: protocol.DecisionDeny, Message: "denied by user"}
 	return plan
 }
 
-func planPlan(request agentone.InteractionRequest, payload agentone.PlanPayload) interactionPlan {
-	block := agentone.UpdateContent{Type: "text", Text: payload.PlanMarkdown}
+func planPlan(request protocol.InteractionRequest, payload protocol.PlanPayload) interactionPlan {
+	block := protocol.UpdateContent{Type: "text", Text: payload.PlanMarkdown}
 	return interactionPlan{
-		toolCall: agentone.ToolCallUpdatePayload{
+		toolCall: protocol.ToolCallPayload{
 			ToolCallID: request.RequestID,
-			Title:      agentone.Ptr("Approve plan"),
+			Title:      protocol.Ptr("Approve plan"),
 			Kind:       "switch_mode",
-			Status:     agentone.ToolCallPending,
-			Content:    []agentone.ToolCallContent{{Type: "content", Content: &block}},
+			Status:     protocol.ToolCallPending,
+			Content:    []protocol.ToolCallContent{{Type: "content", Content: &block}},
 		},
 		options: []permissionOption{
 			{OptionID: "approve", Name: "Approve plan", Kind: "allow_once"},
 			{OptionID: "reject", Name: "Reject plan", Kind: "reject_once"},
 		},
-		decisions: map[string]agentone.InteractionDecision{
-			"approve": {Type: agentone.DecisionAllow},
-			"reject":  {Type: agentone.DecisionDeny, Message: "plan rejected"},
+		decisions: map[string]protocol.InteractionDecision{
+			"approve": {Type: protocol.DecisionAllow},
+			"reject":  {Type: protocol.DecisionDeny, Message: "plan rejected"},
 		},
 	}
 }
 
-func questionPlan(request agentone.InteractionRequest, payload agentone.QuestionPayload) (interactionPlan, bool) {
+func questionPlan(request protocol.InteractionRequest, payload protocol.QuestionPayload) (interactionPlan, bool) {
 	if len(payload.Questions) != 1 {
 		return interactionPlan{}, false
 	}
@@ -168,29 +168,29 @@ func questionPlan(request agentone.InteractionRequest, payload agentone.Question
 			details.WriteString(*option.Description)
 		}
 	}
-	block := agentone.UpdateContent{Type: "text", Text: details.String()}
+	block := protocol.UpdateContent{Type: "text", Text: details.String()}
 	plan := interactionPlan{
-		toolCall: agentone.ToolCallUpdatePayload{
+		toolCall: protocol.ToolCallPayload{
 			ToolCallID: request.RequestID,
 			Title:      &question.Prompt,
 			Kind:       "other",
-			Status:     agentone.ToolCallPending,
-			Content:    []agentone.ToolCallContent{{Type: "content", Content: &block}},
+			Status:     protocol.ToolCallPending,
+			Content:    []protocol.ToolCallContent{{Type: "content", Content: &block}},
 		},
-		decisions: map[string]agentone.InteractionDecision{},
+		decisions: map[string]protocol.InteractionDecision{},
 	}
 	for i, option := range question.Options {
 		optionID := fmt.Sprintf("option_%d", i)
 		plan.options = append(plan.options, permissionOption{OptionID: optionID, Name: option.Label, Kind: "allow_once"})
-		plan.decisions[optionID] = agentone.InteractionDecision{
-			Type: agentone.DecisionAnswer,
-			Answers: []agentone.QuestionAnswer{{
+		plan.decisions[optionID] = protocol.InteractionDecision{
+			Type: protocol.DecisionAnswer,
+			Answers: []protocol.QuestionAnswer{{
 				QuestionID: question.ID,
 				Answers:    []string{option.Label},
 			}},
 		}
 	}
 	plan.options = append(plan.options, permissionOption{OptionID: "cancel", Name: "Cancel", Kind: "reject_once"})
-	plan.decisions["cancel"] = agentone.InteractionDecision{Type: agentone.DecisionDeny, Message: "question cancelled"}
+	plan.decisions["cancel"] = protocol.InteractionDecision{Type: protocol.DecisionDeny, Message: "question cancelled"}
 	return plan, true
 }

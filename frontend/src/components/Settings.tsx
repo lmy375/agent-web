@@ -1,4 +1,4 @@
-import { asDisplayError, type DisplayError } from '@/i18n/core'
+import { LOCALE_OPTIONS, asDisplayError, type DisplayError } from '@/i18n/core'
 import { useI18n } from '@/i18n'
 import { ArrowLeft, Download, LogOut, RefreshCw } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -115,7 +115,7 @@ function SettingsPage({ settings, sidebarOpen }: { settings: WorkspaceSettings; 
               className="max-w-56"
               title={t('language')}
               value={draft.locale || locale}
-              options={[{ value: 'zh', label: '中文' }, { value: 'en', label: 'English' }]}
+              options={LOCALE_OPTIONS}
               onChange={(next) => setDraft((d) => ({ ...d, locale: next === 'zh' ? 'zh' : 'en' }))}
             />
           </Row>

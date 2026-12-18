@@ -8,8 +8,8 @@ import { imageFiles, toAttachment, toBlock, attachmentSrc, type Attachment } fro
 import { ContextMeter } from './ContextMeter'
 import { Button } from './ui/button'
 import { Picker } from './ui/field'
-import { displayGroups, modelChoices, settingValue } from '@/lib/descriptors'
-import { cn } from '@/lib/utils'
+import { modelChoices, settingValue } from '@/lib/descriptors'
+import { cn, displayGroup } from '@/lib/utils'
 
 interface ComposerProps {
   thread: ThreadSummary
@@ -41,6 +41,7 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
   const capabilities = descriptor?.capabilities
   const runtime = descriptor?.runtime
   const canSteer = capabilities?.supports_steer === true && busy
+  const canInterrupt = capabilities?.supports_interrupt !== false
 
   // The textarea grows with the prompt and stops before it eats the transcript.
   useEffect(() => {
@@ -160,7 +161,7 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
   const setting = (id: string) => settingValue(thread.options, runtime?.defaults, id)
   const model = thread.options.model ?? runtime?.defaults?.model ?? ''
   const modelOptions = modelChoices(runtime?.models ?? [], t)
-  const groups = displayGroups(runtime?.groups ?? [])
+  const groups = (runtime?.groups ?? []).map(displayGroup)
   // Where a group sits in the row is the harness's declaration, so the
   // reasoning knob stays next to the model it affects.
   const reasoningGroups = groups.filter((group) => group.placement === 'reasoning')
@@ -254,7 +255,7 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
           />
 
           <div className="absolute bottom-3 right-3">
-            {busy && !canSteer && capabilities?.supports_interrupt !== false ? (
+            {busy && !canSteer && canInterrupt ? (
               <Button size="icon" onClick={onInterrupt} aria-label={t('stopResponse')} title={t('stopResponse')} className="rounded-full"><Square size={13} fill="currentColor" /></Button>
             ) : (
               <Button size="icon" variant="solid" className="rounded-full" disabled={(!text.trim() && !attachments.length) || (busy && !canSteer)} onClick={() => void submit()} aria-label={canSteer ? t('steer') : t('sendMessage')} title={canSteer ? t('steer') : t('sendMessage')}><ArrowUp size={18} /></Button>
@@ -275,7 +276,7 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
           <div className="flex-1" />
           {modelOptions.length > 0 && <Picker title={t('model')} value={model} options={modelOptions} onChange={(model) => onOptions({ model })} />}
           {reasoningGroups.map(groupPicker)}
-          {canSteer && capabilities?.supports_interrupt !== false && <Button size="sm" variant="quiet" onClick={onInterrupt}><Square size={11} />{t('stop')}</Button>}
+          {canSteer && canInterrupt && <Button size="sm" variant="quiet" onClick={onInterrupt}><Square size={11} />{t('stop')}</Button>}
         </div>
       </div>
     </div>

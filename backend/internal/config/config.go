@@ -5,30 +5,14 @@ package config
 import (
 	"bufio"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/lmy375/agent-web/agent-one"
 )
 
 type Config struct {
-	// Default working directory for new threads; the picker can choose another.
-	RootDir string
-	// Where this server keeps its thread registry and auth secret.
-	DataDir string
-	// Explicit paths to the harness binaries; empty means look them up on PATH.
-	ClaudePath   string
-	CodexPath    string
-	OpenCodePath string
-	PiPath       string
-	DSHPath      string
-	// Long-lived token from `claude setup-token`, forwarded to the subprocess.
-	ClaudeOAuthToken string
-	// Seconds an idle harness process is kept before it is stopped; the next
-	// prompt resumes the thread from its transcript.
-	IdleTimeoutS int
-	// Which kinds to expose, in order. Empty means all of them.
-	Agents []string
-
+	agentone.Config
 	Host string
 	Port int
 
@@ -43,25 +27,15 @@ type Config struct {
 
 func Load() Config {
 	loadDotEnv()
-	home, _ := os.UserHomeDir()
 	c := Config{
-		RootDir:          env("ROOT_DIR", filepath.Join(home, "agent-web-workspace")),
-		DataDir:          env("DATA_DIR", filepath.Join(home, ".agent-web")),
-		ClaudePath:       env("CLAUDE_PATH", ""),
-		CodexPath:        env("CODEX_PATH", ""),
-		OpenCodePath:     env("OPENCODE_PATH", ""),
-		PiPath:           env("PI_PATH", ""),
-		DSHPath:          env("DSH_PATH", ""),
-		ClaudeOAuthToken: env("CLAUDE_OAUTH_TOKEN", ""),
-		IdleTimeoutS:     envInt("IDLE_TIMEOUT_S", 900),
-		Agents:           envList("AGENTS", nil),
-		Host:             env("HOST", "127.0.0.1"),
-		Port:             envInt("PORT", 8000),
-		Password:         env("PASSWORD", ""),
-		AuthTTLS:         envInt("AUTH_TTL_S", 30*24*3600),
-		AllowedOrigins:   envList("ALLOWED_ORIGINS", nil),
-		AllowNoAuth:      env("ALLOW_NO_AUTH", "") == "true",
-		StaticDir:        env("STATIC_DIR", defaultStaticDir()),
+		Config:         agentone.ConfigFromEnv(),
+		Host:           env("HOST", "127.0.0.1"),
+		Port:           envInt("PORT", 8000),
+		Password:       env("PASSWORD", ""),
+		AuthTTLS:       envInt("AUTH_TTL_S", 30*24*3600),
+		AllowedOrigins: envList("ALLOWED_ORIGINS", nil),
+		AllowNoAuth:    env("ALLOW_NO_AUTH", "") == "true",
+		StaticDir:      env("STATIC_DIR", defaultStaticDir()),
 	}
 	if raw := env("COOKIE_SECURE", ""); raw != "" {
 		secure := raw == "true"

@@ -1,6 +1,5 @@
 import type { TranslationKey } from '@/i18n/core'
-import type { ModelOption, OptionGroup, ThreadOptions } from '@/lib/protocol'
-import { displayGroup } from '@/lib/utils'
+import type { ModelOption, ThreadOptions } from '@/lib/protocol'
 
 type Translate = (key: TranslationKey) => string
 
@@ -16,9 +15,4 @@ export function modelChoices(models: ModelOption[], t: Translate) {
 /** The value a knob shows: the thread's override, then the harness default. */
 export function settingValue(overrides: Partial<ThreadOptions> | undefined, defaults: ThreadOptions | undefined, id: string): string {
   return overrides?.settings?.[id] ?? defaults?.settings?.[id] ?? ''
-}
-
-/** Knob groups with display-ready labels. */
-export function displayGroups(groups: OptionGroup[]): OptionGroup[] {
-  return groups.map(displayGroup)
 }
