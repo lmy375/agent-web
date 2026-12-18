@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lmy375/agent-web/agent-one"
+	"github.com/lmy375/agent-web/agent-one/protocol"
 )
 
 type stringList []string
@@ -99,7 +100,7 @@ func runNew(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	defer unsubscribe()
 	command := agentone.ClientCommand{
 		Type:            agentone.CmdPrompt,
-		ClientMessageID: agentone.NewClientMessageID(),
+		ClientMessageID: protocol.NewID(),
 		Text:            text,
 	}
 	if err := svc.Handle(ctx, thread.ThreadID, command); err != nil {

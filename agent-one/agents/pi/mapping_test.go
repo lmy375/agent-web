@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/lmy375/agent-web/agent-one/agents/harness"
 	"github.com/lmy375/agent-web/agent-one/protocol"
 )
 
@@ -89,7 +90,7 @@ func TestClassify(t *testing.T) {
 		"connection reset by peer":                  protocol.ErrOther,
 	}
 	for message, want := range cases {
-		if got := classify(message); got != want {
+		if got := harness.ClassifyError("", message, 0); got != want {
 			t.Errorf("classify(%q) = %q, want %q", message, got, want)
 		}
 	}

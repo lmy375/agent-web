@@ -278,8 +278,8 @@ func TestTurnEndClassification(t *testing.T) {
 		if resolved.RequestID != "d1" || resolved.Decision != nil {
 			t.Fatalf("the dialog should be resolved without a decision: %+v", resolved)
 		}
-		if s.RunState() != protocol.StateIdle || len(s.liveState().Pending) != 0 {
-			t.Fatalf("state %q with %d pending", s.RunState(), len(s.liveState().Pending))
+		if s.RunState() != protocol.StateIdle || len(s.LiveState().Pending) != 0 {
+			t.Fatalf("state %q with %d pending", s.RunState(), len(s.LiveState().Pending))
 		}
 	})
 }
@@ -299,7 +299,7 @@ func TestExtensionDialogRoundTrip(t *testing.T) {
 	if !ok || len(question.Questions) != 1 || len(question.Questions[0].Options) != 2 || question.Questions[0].Options[0].Label != "Yes" {
 		t.Fatalf("payload is %+v", requested.Request.Payload)
 	}
-	if pending := s.liveState().Pending; len(pending) != 1 || pending[0].RequestID != "d1" {
+	if pending := s.LiveState().Pending; len(pending) != 1 || pending[0].RequestID != "d1" {
 		t.Fatalf("live state pending is %+v", pending)
 	}
 

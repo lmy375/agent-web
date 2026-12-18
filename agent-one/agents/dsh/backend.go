@@ -63,31 +63,24 @@ type Backend struct {
 	chat.NoSteer
 	chat.NoOptions
 	chat.NoBackgroundTasks
+	*harness.Single[*session]
 	opts Options
 	deps chat.Deps
 
-	sessions *harness.Sessions[*session]
-	runtime  harness.RuntimeCache
-
-	stop chan struct{}
+	runtime harness.RuntimeCache
 }
 
 func New(opts Options, deps chat.Deps) *Backend {
 	if opts.Bin == "" {
 		opts.Bin = "dsh"
 	}
-	if opts.IdleTimeout == 0 {
-		opts.IdleTimeout = 15 * time.Minute
-	}
 	b := &Backend{
 		NoSteer:           chat.NoSteer{AgentKind: protocol.KindDSH},
 		NoBackgroundTasks: chat.NoBackgroundTasks{AgentKind: protocol.KindDSH},
 		opts:              opts,
 		deps:              deps,
-		sessions:          harness.NewSessions[*session](),
-		stop:              make(chan struct{}),
 	}
-	go b.sessions.Reap(b.stop, 30*time.Second, opts.IdleTimeout,
+	b.Single = harness.NewSingle[*session](opts.IdleTimeout,
 		func(s *session) (time.Duration, bool) { return s.IdleSince() },
 		func(s *session) { s.StopProcess((*process).Stop) })
 	return b
@@ -244,61 +237,13 @@ func yamlString(s string) string {
 // writePatch replaces path atomically so a concurrent dsh launch never reads a
 // half-written patch.
 func writePatch(path, content string) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("cannot create dsh data dir %s: %w", dir, err)
-	}
-	file, err := os.CreateTemp(dir, "patch-*.yaml")
-	if err != nil {
-		return fmt.Errorf("cannot write dsh patch: %w", err)
-	}
-	temp := file.Name()
-	if _, err := file.WriteString(content); err != nil {
-		_ = file.Close()
-		_ = os.Remove(temp)
-		return fmt.Errorf("cannot write dsh patch: %w", err)
-	}
-	if err := file.Chmod(0o600); err != nil {
-		_ = file.Close()
-		_ = os.Remove(temp)
-		return fmt.Errorf("cannot write dsh patch: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		_ = os.Remove(temp)
-		return fmt.Errorf("cannot write dsh patch: %w", err)
-	}
-	if err := os.Rename(temp, path); err != nil {
-		_ = os.Remove(temp)
+	if err := harness.WriteFileAtomic(path, []byte(content), 0o600); err != nil {
 		return fmt.Errorf("cannot write dsh patch: %w", err)
 	}
 	return nil
 }
 
 // --- threads ---
-
-func (b *Backend) session(threadID string) (*session, bool) {
-	return b.sessions.Get(threadID)
-}
-
-func (b *Backend) orCreate(threadID string) *session {
-	return b.sessions.OrCreate(threadID, func() *session {
-		return newSession(threadID, b.deps, b.launchFor, b.deps.ModelConfig)
-	})
-}
-
-func (b *Backend) RunState(threadID string) protocol.ThreadRunState {
-	if s, ok := b.session(threadID); ok {
-		return s.RunState()
-	}
-	return protocol.StateIdle
-}
-
-func (b *Backend) LiveState(threadID string) chat.LiveState {
-	if s, ok := b.session(threadID); ok {
-		return s.liveState()
-	}
-	return chat.LiveState{}
-}
 
 // Transcript reads the dsh session log for this thread. A thread that never
 // ran has no log and no history.
@@ -318,18 +263,20 @@ func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 			}
 		}
 	}
-	return b.orCreate(rec.ThreadID).prompt(ctx, rec, cmd)
+	return b.OrCreate(rec.ThreadID, func() *session {
+		return newSession(rec.ThreadID, b.deps, b.launchFor, b.deps.ModelConfig)
+	}).prompt(ctx, rec, cmd)
 }
 
 func (b *Backend) Interrupt(ctx context.Context, threadID string) error {
-	if s, ok := b.session(threadID); ok {
+	if s, ok := b.Get(threadID); ok {
 		return s.interrupt(ctx)
 	}
 	return nil
 }
 
 func (b *Backend) Respond(ctx context.Context, threadID, requestID string, d protocol.InteractionDecision) error {
-	s, ok := b.session(threadID)
+	s, ok := b.Get(threadID)
 	if !ok {
 		return protocol.Errorf(protocol.CodeInteractionNotPending, "no pending interaction %s", requestID)
 	}
@@ -337,9 +284,7 @@ func (b *Backend) Respond(ctx context.Context, threadID, requestID string, d pro
 }
 
 func (b *Backend) Discard(_ context.Context, rec chat.ThreadRecord) error {
-	if s, ok := b.sessions.Delete(rec.ThreadID); ok {
-		s.StopProcess((*process).Stop)
-	}
+	b.Stop(rec.ThreadID)
 	if err := removeSessionState(chat.LocalID(rec.ThreadID)); err != nil {
 		return protocol.Errorf(protocol.CodeInternal, "cannot delete dsh session %s: %v", rec.ThreadID, err)
 	}
@@ -347,11 +292,4 @@ func (b *Backend) Discard(_ context.Context, rec chat.ThreadRecord) error {
 		return protocol.Errorf(protocol.CodeInternal, "cannot delete dsh patch file: %v", err)
 	}
 	return nil
-}
-
-func (b *Backend) Close() {
-	close(b.stop)
-	for _, s := range b.sessions.TakeAll() {
-		s.StopProcess((*process).Stop)
-	}
 }

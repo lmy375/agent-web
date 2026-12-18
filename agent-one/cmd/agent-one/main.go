@@ -62,7 +62,7 @@ Usage:
   agent-one acp [--agent KIND]
   agent-one version
 
-Environment (AGENT_ONE_ prefix, falling back to AGENT_WEB_):
+Environment (AGENT_WEB_ prefix):
   DATA_DIR, ROOT_DIR, AGENTS, IDLE_TIMEOUT_S,
   CLAUDE_PATH, CODEX_PATH, OPENCODE_PATH, PI_PATH, DSH_PATH, CLAUDE_OAUTH_TOKEN
 `)

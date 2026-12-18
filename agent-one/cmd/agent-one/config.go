@@ -31,13 +31,11 @@ func defaultHome() string {
 	return home
 }
 
-// envString reads AGENT_ONE_<name> first, then AGENT_WEB_<name>, so the CLI
-// sees the same harness paths and data directory the web server uses.
+// envString reads AGENT_WEB_<name>, so the CLI sees the same harness paths
+// and data directory the web server uses.
 func envString(name, fallback string) string {
-	for _, prefix := range []string{"AGENT_ONE_", "AGENT_WEB_"} {
-		if value := os.Getenv(prefix + name); value != "" {
-			return value
-		}
+	if value := os.Getenv("AGENT_WEB_" + name); value != "" {
+		return value
 	}
 	return fallback
 }

@@ -160,24 +160,34 @@ func (s *Server) uploadFile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, entry)
 }
 
+// openLocalFile validates path is a regular file, opens it and reports
+// failures on w. The caller closes the returned file.
+func openLocalFile(w http.ResponseWriter, path string) (*os.File, os.FileInfo, bool) {
+	info, err := os.Stat(path)
+	if err != nil {
+		agentone.WriteError(w, fileError(err, path))
+		return nil, nil, false
+	}
+	if !info.Mode().IsRegular() {
+		agentone.WriteError(w, agentone.Errorf(agentone.CodeFileInvalid, "%s is not a file", path))
+		return nil, nil, false
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		agentone.WriteError(w, fileError(err, path))
+		return nil, nil, false
+	}
+	return file, info, true
+}
+
 func (s *Server) downloadFile(w http.ResponseWriter, r *http.Request) {
 	path, err := s.requestPath(r.URL.Query().Get("path"))
 	if err != nil {
 		agentone.WriteError(w, err)
 		return
 	}
-	info, err := os.Stat(path)
-	if err != nil {
-		agentone.WriteError(w, fileError(err, path))
-		return
-	}
-	if !info.Mode().IsRegular() {
-		agentone.WriteError(w, agentone.Errorf(agentone.CodeFileInvalid, "%s is not a file", path))
-		return
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		agentone.WriteError(w, fileError(err, path))
+	file, info, ok := openLocalFile(w, path)
+	if !ok {
 		return
 	}
 	defer file.Close()

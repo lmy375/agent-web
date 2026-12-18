@@ -59,3 +59,10 @@ func (t *Thread) Live(pending []protocol.InteractionRequest, usage *protocol.Usa
 		LastTurn:     t.LastTurn,
 	}
 }
+
+// Busy reports whether a turn is claimed.
+func (t *Thread) Busy() bool {
+	t.Mu.Lock()
+	defer t.Mu.Unlock()
+	return t.Turn != ""
+}

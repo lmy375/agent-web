@@ -53,30 +53,23 @@ type Options struct {
 // idle, resumed transparently on the next prompt.
 type Backend struct {
 	chat.NoBackgroundTasks
+	*harness.Single[*session]
 	opts Options
 	deps chat.Deps
 
-	sessions *harness.Sessions[*session]
-	runtime  harness.RuntimeCache
-
-	stop chan struct{}
+	runtime harness.RuntimeCache
 }
 
 func New(opts Options, deps chat.Deps) *Backend {
 	if opts.Bin == "" {
 		opts.Bin = "pi"
 	}
-	if opts.IdleTimeout == 0 {
-		opts.IdleTimeout = 15 * time.Minute
-	}
 	b := &Backend{
 		NoBackgroundTasks: chat.NoBackgroundTasks{AgentKind: protocol.KindPi},
 		opts:              opts,
 		deps:              deps,
-		sessions:          harness.NewSessions[*session](),
-		stop:              make(chan struct{}),
 	}
-	go b.sessions.Reap(b.stop, 30*time.Second, opts.IdleTimeout,
+	b.Single = harness.NewSingle[*session](opts.IdleTimeout,
 		func(s *session) (time.Duration, bool) { return s.IdleSince() },
 		func(s *session) { s.StopProcess((*process).Stop) })
 	return b
@@ -212,9 +205,6 @@ func (b *Backend) agentDirEnv(cfg protocol.ModelConfig) ([]string, error) {
 		return nil, nil
 	}
 	dir := b.agentDir()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("cannot create pi agent dir %s: %w", dir, err)
-	}
 	document := map[string]any{
 		"providers": map[string]any{
 			providerID: map[string]any{
@@ -229,22 +219,7 @@ func (b *Backend) agentDirEnv(cfg protocol.ModelConfig) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot encode pi models config: %w", err)
 	}
-	file, err := os.CreateTemp(dir, "models-*.json")
-	if err != nil {
-		return nil, fmt.Errorf("cannot write pi models config: %w", err)
-	}
-	temp := file.Name()
-	if _, err := file.Write(raw); err != nil {
-		_ = file.Close()
-		_ = os.Remove(temp)
-		return nil, fmt.Errorf("cannot write pi models config: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		_ = os.Remove(temp)
-		return nil, fmt.Errorf("cannot write pi models config: %w", err)
-	}
-	if err := os.Rename(temp, filepath.Join(dir, "models.json")); err != nil {
-		_ = os.Remove(temp)
+	if err := harness.WriteFileAtomic(filepath.Join(dir, "models.json"), raw, 0o600); err != nil {
 		return nil, fmt.Errorf("cannot write pi models config: %w", err)
 	}
 	return []string{"PI_CODING_AGENT_DIR=" + dir}, nil
@@ -297,30 +272,6 @@ func (b *Backend) launcher(rec chat.ThreadRecord, resume bool, cfg protocol.Mode
 
 // --- threads ---
 
-func (b *Backend) session(threadID string) (*session, bool) {
-	return b.sessions.Get(threadID)
-}
-
-func (b *Backend) orCreate(threadID string) *session {
-	return b.sessions.OrCreate(threadID, func() *session {
-		return newSession(threadID, b.deps, b.launcher, b.deps.ModelConfig)
-	})
-}
-
-func (b *Backend) RunState(threadID string) protocol.ThreadRunState {
-	if s, ok := b.session(threadID); ok {
-		return s.RunState()
-	}
-	return protocol.StateIdle
-}
-
-func (b *Backend) LiveState(threadID string) chat.LiveState {
-	if s, ok := b.session(threadID); ok {
-		return s.liveState()
-	}
-	return chat.LiveState{}
-}
-
 // Transcript reads the session file pi named on the first launch. A thread
 // that never started has no file and no history.
 func (b *Backend) Transcript(_ context.Context, rec chat.ThreadRecord, before string, limit int) (protocol.TranscriptPage, error) {
@@ -331,18 +282,20 @@ func (b *Backend) Transcript(_ context.Context, rec chat.ThreadRecord, before st
 }
 
 func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protocol.ClientCommand) error {
-	return b.orCreate(rec.ThreadID).prompt(ctx, rec, cmd)
+	return b.OrCreate(rec.ThreadID, func() *session {
+		return newSession(rec.ThreadID, b.deps, b.launcher, b.deps.ModelConfig)
+	}).prompt(ctx, rec, cmd)
 }
 
 func (b *Backend) Interrupt(ctx context.Context, threadID string) error {
-	if s, ok := b.session(threadID); ok {
+	if s, ok := b.Get(threadID); ok {
 		return s.interrupt(ctx)
 	}
 	return nil
 }
 
 func (b *Backend) Steer(ctx context.Context, threadID, text string) error {
-	s, ok := b.session(threadID)
+	s, ok := b.Get(threadID)
 	if !ok {
 		return protocol.Errorf(protocol.CodeNoRunningTurn, "no turn is running")
 	}
@@ -350,14 +303,14 @@ func (b *Backend) Steer(ctx context.Context, threadID, text string) error {
 }
 
 func (b *Backend) SetOptions(ctx context.Context, rec chat.ThreadRecord) error {
-	if s, ok := b.session(rec.ThreadID); ok {
+	if s, ok := b.Get(rec.ThreadID); ok {
 		return s.applyOptions(ctx, rec)
 	}
 	return nil // A cold thread only needed the record, which the service stored.
 }
 
 func (b *Backend) Respond(_ context.Context, threadID, requestID string, d protocol.InteractionDecision) error {
-	s, ok := b.session(threadID)
+	s, ok := b.Get(threadID)
 	if !ok {
 		return protocol.Errorf(protocol.CodeInteractionNotPending, "no pending interaction %s", requestID)
 	}
@@ -365,9 +318,7 @@ func (b *Backend) Respond(_ context.Context, threadID, requestID string, d proto
 }
 
 func (b *Backend) Discard(_ context.Context, rec chat.ThreadRecord) error {
-	if s, ok := b.sessions.Delete(rec.ThreadID); ok {
-		s.StopProcess((*process).Stop)
-	}
+	b.Stop(rec.ThreadID)
 	if rec.NativeID == "" {
 		return nil
 	}
@@ -375,11 +326,4 @@ func (b *Backend) Discard(_ context.Context, rec chat.ThreadRecord) error {
 		return protocol.Errorf(protocol.CodeInternal, "cannot delete session file %s: %v", rec.NativeID, err)
 	}
 	return nil
-}
-
-func (b *Backend) Close() {
-	close(b.stop)
-	for _, s := range b.sessions.TakeAll() {
-		s.StopProcess((*process).Stop)
-	}
 }

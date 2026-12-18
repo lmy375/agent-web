@@ -256,7 +256,7 @@ cd agent-one && go build -o agent-one ./cmd/agent-one
 | `agent-one new --agent KIND [--cwd DIR] [--model MODEL] [--set k=v]... [--prompt TEXT] [--json]` | 以任意 agent 创建会话；带 `--prompt` 时持续输出事件直到本轮结束（`--json` 每行输出一个 SDK 事件） |
 | `agent-one acp [--agent KIND]` | 通过 stdio 提供 ACP 桥接 |
 
-命令行工具优先读取 `AGENT_ONE_*` 环境变量，未设置时回退到 `AGENT_WEB_*`，默认值保持一致，
+命令行工具读取同样的 `AGENT_WEB_*` 环境变量，默认值保持一致，
 因此它看到的会话和 harness 路径与网页服务器相同。
 
 `agent-one acp` 实现 Agent Client Protocol（JSON-RPC 2.0，stdio 上每行一条 JSON 消息）：
@@ -328,7 +328,7 @@ SDK 事件流直接采用 ACP `session/update` 的类型名和字段结构：`ag
   （`select`、`confirm`、`input`、`editor`）会作为问题发送到浏览器。
 - 每个线程同一时间只运行一轮。一轮运行期间发送的消息会被 `thread_busy` 拒绝；
   请先点停止，或在智能体支持时使用插入指令（steer）。
-- 每条消息携带一个 ULID。重复发送同一个 ULID 是空操作，同一个 ULID 搭配不同内容则是冲突——
+- 每条消息携带一个随机 ID。重复发送同一个 ID 是空操作，同一个 ID 搭配不同内容则是冲突——
   所以连接断开后重试不会造成一轮重复执行。记录保存在内存中：重启后丢失，最多导致一轮重复执行，不会造成消息丢失。
 - 线程的工作目录在创建时固定。Claude Code 把对话记录保存在该路径哈希命名的目录下，Pi 保存在以该目录命名的文件夹下，
   所以移动线程会让它的历史记录失去关联。

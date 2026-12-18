@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/lmy375/agent-web/agent-one/agents/harness"
@@ -72,6 +71,21 @@ func newThread() *thread {
 	}
 }
 
+func (t *thread) LiveState() chat.LiveState {
+	t.Mu.Lock()
+	defer t.Mu.Unlock()
+	pending := make([]protocol.InteractionRequest, 0, len(t.pending))
+	for _, r := range t.pending {
+		pending = append(pending, r)
+	}
+	var usage *protocol.Usage
+	if !t.TurnStarted.IsZero() {
+		spent := t.spent()
+		usage = &spent
+	}
+	return t.Live(pending, usage)
+}
+
 // Backend hosts one `opencode serve` process for every thread; OpenCode scopes
 // a call to a project with a ?directory= parameter, so one server covers every
 // working directory the owner picks.
@@ -79,18 +93,9 @@ type Backend struct {
 	chat.NoSteer
 	chat.NoBackgroundTasks
 	chat.NoOptions
+	*harness.Shared[serverProcess, *thread]
 	opts Options
 	deps chat.Deps
-
-	mu        sync.Mutex
-	server    harness.Lazy[serverProcess]
-	threads   map[string]*thread
-	bySession map[string]string // opencode sessionID -> our thread id
-
-	// serverMu serializes replacing the shared server when the model
-	// configuration changed; serverKey is what the current one was started with.
-	serverMu  sync.Mutex
-	serverKey protocol.ModelConfig
 
 	runtime harness.RuntimeCache
 }
@@ -99,12 +104,13 @@ func New(opts Options, deps chat.Deps) *Backend {
 	if opts.Bin == "" {
 		opts.Bin = "opencode"
 	}
-	return &Backend{
+	b := &Backend{
 		NoSteer:           chat.NoSteer{AgentKind: protocol.KindOpenCode},
 		NoBackgroundTasks: chat.NoBackgroundTasks{AgentKind: protocol.KindOpenCode},
 		opts:              opts, deps: deps,
-		threads: map[string]*thread{}, bySession: map[string]string{},
 	}
+	b.Shared = harness.NewShared[serverProcess, *thread](deps)
+	return b
 }
 
 func (b *Backend) Kind() protocol.AgentKind                 { return protocol.KindOpenCode }
@@ -115,18 +121,8 @@ func (b *Backend) Capabilities() protocol.AgentCapabilities { return capabilitie
 // --- the shared server ---
 
 func (b *Backend) ensureServer(ctx context.Context) (*serverProcess, error) {
-	b.serverMu.Lock()
-	defer b.serverMu.Unlock()
 	cfg := b.deps.ModelConfig()
-	if current := b.server.Current(); current != nil {
-		if b.serverKey == cfg {
-			return current, nil
-		}
-		if old := b.server.Take(); old != nil {
-			old.stop()
-		}
-	}
-	server, err := b.server.Get(ctx, func(ctx context.Context) (*serverProcess, error) {
+	return b.EnsureServer(ctx, cfg, func(ctx context.Context) (*serverProcess, error) {
 		env, err := opencodeEnv(cfg)
 		if err != nil {
 			return nil, protocol.Errorf(protocol.CodeAgentUnavailable, "%v", err)
@@ -137,12 +133,7 @@ func (b *Backend) ensureServer(ctx context.Context) (*serverProcess, error) {
 		}
 		go server.subscribe(b.onEvent)
 		return server, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	b.serverKey = cfg
-	return server, nil
+	}, func(server *serverProcess) { server.stop() })
 }
 
 // opencodeEnv points the server at the configured model through its inline
@@ -177,26 +168,7 @@ func opencodeEnv(cfg protocol.ModelConfig) ([]string, error) {
 // onServerExit forgets every live thread: the server dying takes all of them
 // with it, and each session is reopened by its next prompt.
 func (b *Backend) onServerExit(err error) {
-	b.server.Clear()
-	b.mu.Lock()
-	threads := b.threads
-	b.threads = map[string]*thread{}
-	b.bySession = map[string]string{}
-	b.mu.Unlock()
-
-	message := "the opencode server exited"
-	if err != nil {
-		message = err.Error()
-	}
-	for id, t := range threads {
-		t.Mu.Lock()
-		running := t.Turn != ""
-		t.Mu.Unlock()
-		if running {
-			b.deps.Publish(protocol.StreamError(id, protocol.ErrHarnessExited, message, true))
-		}
-		b.deps.StateChanged(id)
-	}
+	b.ServerExited(err, "the opencode server exited")
 }
 
 // --- runtime probe ---
@@ -324,49 +296,10 @@ func (b *Backend) commands(ctx context.Context, server *serverProcess) []protoco
 
 // --- thread state ---
 
-func (b *Backend) thread(threadID string) (*thread, bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	t, ok := b.threads[threadID]
-	return t, ok
-}
-
-func (b *Backend) RunState(threadID string) protocol.ThreadRunState {
-	if t, ok := b.thread(threadID); ok {
-		return t.RunState()
-	}
-	return protocol.StateIdle
-}
-
-func (b *Backend) LiveState(threadID string) chat.LiveState {
-	t, ok := b.thread(threadID)
-	if !ok {
-		return chat.LiveState{}
-	}
-	t.Mu.Lock()
-	defer t.Mu.Unlock()
-	pending := make([]protocol.InteractionRequest, 0, len(t.pending))
-	for _, r := range t.pending {
-		pending = append(pending, r)
-	}
-	var usage *protocol.Usage
-	if !t.TurnStarted.IsZero() {
-		spent := t.spent()
-		usage = &spent
-	}
-	return t.Live(pending, usage)
-}
-
-func (b *Backend) setState(threadID string, state protocol.ThreadRunState) {
-	if t, ok := b.thread(threadID); ok && t.SetState(state) {
-		b.deps.StateChanged(threadID)
-	}
-}
-
 // --- commands ---
 
 func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protocol.ClientCommand) error {
-	if t, ok := b.thread(rec.ThreadID); ok {
+	if t, ok := b.Thread(rec.ThreadID); ok {
 		t.Mu.Lock()
 		busy := t.Turn != ""
 		t.Mu.Unlock()
@@ -406,7 +339,7 @@ func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 		body["model"] = map[string]string{"providerID": provider, "modelID": modelID}
 	}
 
-	t, _ := b.thread(rec.ThreadID)
+	t, _ := b.Thread(rec.ThreadID)
 	t.Mu.Lock()
 	t.Turn, t.Interrupted = cmd.ClientMessageID, false
 	t.TurnStarted = time.Now().UTC()
@@ -417,7 +350,7 @@ func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 	b.deps.Publish(protocol.TurnStarted(rec.ThreadID, cmd.ClientMessageID, started))
 	id := cmd.ClientMessageID
 	b.deps.Publish(protocol.UserMessage(rec.ThreadID, "prompt-"+id, protocol.EchoBlocks(cmd), &id, nil))
-	b.setState(rec.ThreadID, protocol.StateRunning)
+	b.SetState(rec.ThreadID, protocol.StateRunning)
 
 	// The prompt call only returns when the whole turn is done, so it runs on
 	// its own goroutine and everything the owner sees arrives on the stream.
@@ -436,7 +369,7 @@ func (b *Backend) runTurn(server *serverProcess, rec chat.ThreadRecord, sessionI
 	// No deadline: a turn can legitimately run for many minutes.
 	err := server.request(context.Background(), "POST", "/session/"+sessionID+"/message", rec.Cwd, body, &response)
 
-	t, ok := b.thread(rec.ThreadID)
+	t, ok := b.Thread(rec.ThreadID)
 	if !ok {
 		return
 	}
@@ -461,7 +394,7 @@ func (b *Backend) runTurn(server *serverProcess, rec chat.ThreadRecord, sessionI
 		}
 	}
 
-	if t, ok := b.thread(rec.ThreadID); ok && response.Info.ID != "" {
+	if t, ok := b.Thread(rec.ThreadID); ok && response.Info.ID != "" {
 		if blocks, ok := t.settle(response.Info.ID, response.Parts); ok {
 			b.deps.Publish(protocol.AssistantMessage(rec.ThreadID, response.Info.ID, blocks, nil))
 		}
@@ -485,7 +418,7 @@ func (b *Backend) runTurn(server *serverProcess, rec chat.ThreadRecord, sessionI
 	t.Mu.Unlock()
 
 	b.deps.Publish(protocol.TurnFinished(rec.ThreadID, clientMessageID, summary))
-	b.setState(rec.ThreadID, protocol.StateIdle)
+	b.SetState(rec.ThreadID, protocol.StateIdle)
 	b.deps.Registry.Touch(rec.ThreadID)
 }
 
@@ -493,10 +426,7 @@ func (b *Backend) runTurn(server *serverProcess, rec chat.ThreadRecord, sessionI
 // the first time. A session survives a server restart, so a stored id is
 // simply used again.
 func (b *Backend) openSession(ctx context.Context, server *serverProcess, rec chat.ThreadRecord) (string, error) {
-	b.mu.Lock()
-	_, live := b.threads[rec.ThreadID]
-	b.mu.Unlock()
-	if live && rec.NativeID != "" {
+	if _, live := b.Thread(rec.ThreadID); live && rec.NativeID != "" {
 		return rec.NativeID, nil
 	}
 
@@ -512,10 +442,7 @@ func (b *Backend) openSession(ctx context.Context, server *serverProcess, rec ch
 		b.deps.Registry.Update(rec.ThreadID, func(r *chat.ThreadRecord) { r.NativeID = sessionID })
 	}
 
-	b.mu.Lock()
-	b.threads[rec.ThreadID] = newThread()
-	b.bySession[sessionID] = rec.ThreadID
-	b.mu.Unlock()
+	b.AddThread(rec.ThreadID, sessionID, newThread())
 	return sessionID, nil
 }
 
@@ -539,7 +466,7 @@ func (b *Backend) Interrupt(ctx context.Context, threadID string) error {
 	if !ok {
 		return nil
 	}
-	t, _ := b.thread(threadID)
+	t, _ := b.Thread(threadID)
 	t.Mu.Lock()
 	running := t.Turn != ""
 	if running {
@@ -556,7 +483,7 @@ func (b *Backend) Interrupt(ctx context.Context, threadID string) error {
 }
 
 func (b *Backend) Respond(ctx context.Context, threadID, requestID string, decision protocol.InteractionDecision) error {
-	t, ok := b.thread(threadID)
+	t, ok := b.Thread(threadID)
 	if !ok {
 		return protocol.Errorf(protocol.CodeInteractionNotPending, "no pending interaction %s", requestID)
 	}
@@ -585,7 +512,7 @@ func (b *Backend) Respond(ctx context.Context, threadID, requestID string, decis
 	}
 	b.deps.Publish(protocol.InteractionResolved(threadID, requestID, &decision))
 	if running {
-		b.setState(threadID, protocol.StateRunning)
+		b.SetState(threadID, protocol.StateRunning)
 	}
 	return nil
 }
@@ -663,11 +590,8 @@ func (b *Backend) Transcript(ctx context.Context, rec chat.ThreadRecord, before 
 }
 
 func (b *Backend) Discard(ctx context.Context, rec chat.ThreadRecord) error {
-	b.mu.Lock()
-	delete(b.threads, rec.ThreadID)
-	delete(b.bySession, rec.NativeID)
-	b.mu.Unlock()
-	server := b.server.Current()
+	b.RemoveThread(rec.ThreadID, rec.NativeID)
+	server := b.CurrentServer()
 	if server != nil && rec.NativeID != "" {
 		_ = server.request(ctx, "DELETE", "/session/"+rec.NativeID, rec.Cwd, nil, nil)
 	}
@@ -675,9 +599,7 @@ func (b *Backend) Discard(ctx context.Context, rec chat.ThreadRecord) error {
 }
 
 func (b *Backend) Close() {
-	if server := b.server.Take(); server != nil {
-		server.stop()
-	}
+	b.CloseServer(func(server *serverProcess) { server.stop() })
 }
 
 func (b *Backend) live(threadID string) (*serverProcess, string, string, bool) {
@@ -685,11 +607,9 @@ func (b *Backend) live(threadID string) (*serverProcess, string, string, bool) {
 	if err != nil || rec.NativeID == "" {
 		return nil, "", "", false
 	}
-	b.mu.Lock()
-	running := b.threads[threadID]
-	b.mu.Unlock()
-	server := b.server.Current()
-	if server == nil || running == nil {
+	_, running := b.Thread(threadID)
+	server := b.CurrentServer()
+	if server == nil || !running {
 		return nil, "", "", false
 	}
 	return server, rec.NativeID, rec.Cwd, true

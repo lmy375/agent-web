@@ -41,8 +41,6 @@ type session struct {
 	turnFailed bool
 	// contextWindow is the current model's, learnt from get_state.
 	contextWindow int
-	contextUsage  *protocol.ContextUsage
-	lastTurn      *protocol.TurnSummary
 
 	// Per-message stream assembly: the assistant message being streamed and
 	// which content index is which tool call.
@@ -67,22 +65,19 @@ func newSession(threadID string, deps chat.Deps, launcher func(chat.ThreadRecord
 	}
 }
 
-func (s *session) liveState() chat.LiveState {
+func (s *session) LiveState() chat.LiveState {
 	s.Mu.Lock()
 	defer s.Mu.Unlock()
 	requests := make([]protocol.InteractionRequest, 0, len(s.pending))
 	for _, p := range s.pending {
 		requests = append(requests, p.request)
 	}
-	var current *protocol.RunningTurn
+	var usage *protocol.Usage
 	if !s.TurnStarted.IsZero() {
 		spent := s.turnUsage
-		current = &protocol.RunningTurn{ClientMessageID: s.Turn, StartedAt: s.TurnStarted, Usage: &spent}
+		usage = &spent
 	}
-	return chat.LiveState{
-		Pending: requests, ContextUsage: s.contextUsage,
-		CurrentTurn: current, LastTurn: s.lastTurn,
-	}
+	return s.Thread.Live(requests, usage)
 }
 
 func (s *session) process() *process {
@@ -512,7 +507,7 @@ func (s *session) onMessageEnd(raw json.RawMessage) {
 				MaxTokens:   s.contextWindow,
 				Categories:  []protocol.ContextCategory{},
 			}
-			s.contextUsage = &usage
+			s.ContextUsage = &usage
 			window = &usage
 		}
 	case "toolResult":
@@ -528,7 +523,7 @@ func (s *session) onMessageEnd(raw json.RawMessage) {
 	}
 	if m.StopReason == "error" {
 		message := cmp.Or(m.ErrorMessage, "pi reported an error without a message")
-		s.Publish(protocol.StreamError(s.ThreadID, classify(message), message, false))
+		s.Publish(protocol.StreamError(s.ThreadID, harness.ClassifyError("", message, 0), message, false))
 	}
 	if window != nil {
 		s.Publish(protocol.ContextUsageChanged(s.ThreadID, *window))
@@ -600,7 +595,7 @@ func (s *session) onSettled() {
 		Status: status, Usage: &spent, CostUSD: &cost,
 		StartedAt: s.TurnStarted, FinishedAt: time.Now().UTC(),
 	}
-	s.lastTurn = &summary
+	s.LastTurn = &summary
 	s.TurnStarted = time.Time{}
 	s.Turn, s.Running, s.Interrupted, s.messageID = "", false, false, ""
 	s.blockTools = map[int]string{}
@@ -634,13 +629,13 @@ func (s *session) onCompaction(raw json.RawMessage) {
 		return
 	}
 	s.Mu.Lock()
-	if s.contextUsage == nil {
+	if s.ContextUsage == nil {
 		s.Mu.Unlock()
 		return
 	}
-	usage := *s.contextUsage
+	usage := *s.ContextUsage
 	usage.TotalTokens = *env.Result.EstimatedTokensAfter
-	s.contextUsage = &usage
+	s.ContextUsage = &usage
 	s.Mu.Unlock()
 	s.Publish(protocol.ContextUsageChanged(s.ThreadID, usage))
 }

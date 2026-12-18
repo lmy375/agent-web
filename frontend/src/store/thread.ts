@@ -39,19 +39,6 @@ interface ThreadState {
   clearError: () => void
 }
 
-/** Crockford base32 ULID: the idempotency key of one owner prompt. */
-const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
-function ulid(): string {
-  let time = Date.now()
-  const stamp: string[] = []
-  for (let i = 0; i < 10; i++) {
-    stamp.unshift(CROCKFORD[time % 32])
-    time = Math.floor(time / 32)
-  }
-  const random = crypto.getRandomValues(new Uint8Array(16))
-  return stamp.join('') + Array.from(random, (b) => CROCKFORD[b % 32]).join('')
-}
-
 export const useThread = create<ThreadState>((set, get) => ({
   id: null,
   summary: null,
@@ -166,7 +153,7 @@ export const useThread = create<ThreadState>((set, get) => ({
   async prompt(text, images) {
     const id = get().id
     if (!id) return false
-    const clientMessageID = ulid()
+    const clientMessageID = crypto.randomUUID()
     const blocks: UserBlock[] = [...images, ...(text ? [{ type: 'text' as const, text }] : [])]
     set({ transcript: localPrompt(get().transcript, clientMessageID, blocks), prompting: true })
     const ok = await get().send({ type: 'prompt', client_message_id: clientMessageID, text, images })

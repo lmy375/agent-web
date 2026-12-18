@@ -8,7 +8,7 @@ import { errorMessage, resolveLocale, translate, type DisplayError, type Locale,
  *  paints before the fetch returns, which is what the mirror answers. A choice
  *  made where there is no session is for that screen: signing in applies
  *  whatever the server holds. */
-export const LANGUAGE_STORAGE_KEY = 'agent-web.language'
+const LANGUAGE_STORAGE_KEY = 'agent-web.language'
 
 export const useLanguage = create<{ locale: Locale; setLocale: (locale: Locale) => void }>((set) => ({
   locale: resolveLocale(storage.get(LANGUAGE_STORAGE_KEY), navigator.languages),

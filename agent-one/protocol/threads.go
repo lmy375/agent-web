@@ -2,7 +2,6 @@ package protocol
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"maps"
 	"strings"
 	"time"
@@ -44,26 +43,6 @@ func (o ThreadOptions) Merge(next ThreadOptions) ThreadOptions {
 		o.Settings = merged
 	}
 	return o
-}
-
-// UnmarshalJSON also reads the flat `effort` of rows stored before settings
-// existed: those values were already the harness's own spelling, so they move
-// across unchanged. Their `mode` was a vocabulary of ours that no harness
-// shares, so it is dropped and the kind's own default applies again.
-func (o *ThreadOptions) UnmarshalJSON(data []byte) error {
-	type plain ThreadOptions
-	var raw struct {
-		plain
-		Effort *string `json:"effort"`
-	}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	*o = ThreadOptions(raw.plain)
-	if raw.Effort != nil && o.Settings["effort"] == "" {
-		o.Set("effort", *raw.Effort)
-	}
-	return nil
 }
 
 // ThreadKeyset is a cursor over (updated_at desc, thread_id desc). Every

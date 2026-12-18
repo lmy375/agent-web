@@ -48,7 +48,7 @@ func TestBackgroundTasksKeepTheThreadWorking(t *testing.T) {
 	if got := s.RunState(); got != protocol.StateBackground {
 		t.Fatalf("run state is %q, want %q", got, protocol.StateBackground)
 	}
-	tasks := s.liveState().BackgroundTasks
+	tasks := s.LiveState().BackgroundTasks
 	if len(tasks) != 2 || tasks[0].TaskID != "b1" || !tasks[1].Ambient {
 		t.Fatalf("the live set does not carry both tasks: %+v", tasks)
 	}
@@ -65,7 +65,7 @@ func TestBackgroundTasksKeepTheThreadWorking(t *testing.T) {
 	}
 
 	s.onSystem(json.RawMessage(`{"subtype":"background_tasks_changed","tasks":[]}`))
-	if tasks := s.liveState().BackgroundTasks; len(tasks) != 0 {
+	if tasks := s.LiveState().BackgroundTasks; len(tasks) != 0 {
 		t.Fatalf("the set should be empty, got %+v", tasks)
 	}
 }

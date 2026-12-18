@@ -30,21 +30,6 @@ func TestMergeKeepsUntouchedSettings(t *testing.T) {
 	}
 }
 
-// Rows written before settings existed keep their effort, whose values were
-// always the harness's own. Their mode was ours alone and is gone.
-func TestLegacyOptionsKeepEffort(t *testing.T) {
-	var options protocol.ThreadOptions
-	if err := json.Unmarshal([]byte(`{"model":"o3","mode":"auto_edit","effort":"xhigh"}`), &options); err != nil {
-		t.Fatalf("legacy row did not decode: %v", err)
-	}
-	if options.Setting("effort") != "xhigh" {
-		t.Errorf("effort did not survive: %q", options.Setting("effort"))
-	}
-	if len(options.Settings) != 1 {
-		t.Errorf("the legacy mode came across as a setting: %v", options.Settings)
-	}
-}
-
 func TestSettingsRoundTrip(t *testing.T) {
 	options := protocol.ThreadOptions{Settings: map[string]string{"effort": "high"}}
 	raw, err := json.Marshal(options)

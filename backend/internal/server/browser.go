@@ -58,13 +58,8 @@ func (s *Server) previewFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !info.Mode().IsRegular() {
-		agentone.WriteError(w, agentone.Errorf(agentone.CodeFileInvalid, "%s is not a file", path))
-		return
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		agentone.WriteError(w, fileError(err, path))
+	file, info, ok := openLocalFile(w, path)
+	if !ok {
 		return
 	}
 	defer file.Close()

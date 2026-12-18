@@ -34,8 +34,6 @@ type session struct {
 	turnStartedPublished bool
 	turnUsage            protocol.Usage
 	contextWindow        int
-	contextUsage         *protocol.ContextUsage
-	lastTurn             *protocol.TurnSummary
 	toolInputs           map[string]json.RawMessage
 }
 
@@ -52,22 +50,19 @@ func newSession(threadID string, deps chat.Deps, launcher func(context.Context, 
 	}
 }
 
-func (s *session) liveState() chat.LiveState {
+func (s *session) LiveState() chat.LiveState {
 	s.Mu.Lock()
 	defer s.Mu.Unlock()
 	requests := make([]protocol.InteractionRequest, 0, len(s.pending))
 	for _, p := range s.pending {
 		requests = append(requests, p.request)
 	}
-	var current *protocol.RunningTurn
+	var usage *protocol.Usage
 	if !s.TurnStarted.IsZero() {
 		spent := s.turnUsage
-		current = &protocol.RunningTurn{ClientMessageID: s.Turn, StartedAt: s.TurnStarted, Usage: &spent}
+		usage = &spent
 	}
-	return chat.LiveState{
-		Pending: requests, ContextUsage: s.contextUsage,
-		CurrentTurn: current, LastTurn: s.lastTurn,
-	}
+	return s.Thread.Live(requests, usage)
 }
 
 func (s *session) process() *process {
@@ -207,7 +202,7 @@ func (s *session) endTurnLocked(status protocol.TurnStatus, finished time.Time) 
 		Status: status, Usage: &spent,
 		StartedAt: s.TurnStarted, FinishedAt: finished,
 	}
-	s.lastTurn = &summary
+	s.LastTurn = &summary
 	turn := s.Turn
 	s.Turn, s.Running, s.Interrupted, s.TurnStarted = "", false, false, time.Time{}
 	s.turnStartedPublished = false
@@ -583,7 +578,7 @@ func (s *session) onTurnEnd(ev sessionEvent) {
 			if failure.Message != "" {
 				message = failure.Message
 			}
-			code = classify(failure.Code, failure.Message, failure.Status)
+			code = harness.ClassifyError(failure.Code, failure.Message, failure.Status)
 		}
 		s.Publish(protocol.StreamError(s.ThreadID, code, message, false))
 	}
@@ -646,7 +641,7 @@ func (s *session) onAssistantMessage(ev sessionEvent) {
 				TotalTokens: data.Usage.contextTokens(), MaxTokens: s.contextWindow,
 				Categories: []protocol.ContextCategory{},
 			}
-			s.contextUsage = &usage
+			s.ContextUsage = &usage
 			window = &usage
 		}
 	}
@@ -699,10 +694,10 @@ func (s *session) onRequestContext(ev sessionEvent) {
 	}
 	s.Mu.Lock()
 	s.contextWindow = data.ContextWindow
-	if s.contextUsage != nil {
-		usage := *s.contextUsage
+	if s.ContextUsage != nil {
+		usage := *s.ContextUsage
 		usage.MaxTokens = data.ContextWindow
-		s.contextUsage = &usage
+		s.ContextUsage = &usage
 	}
 	s.Mu.Unlock()
 }

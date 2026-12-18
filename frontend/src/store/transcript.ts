@@ -24,7 +24,7 @@ export interface ToolBlock {
   children: Item[]
 }
 
-export type UiBlock =
+type UiBlock =
   | { type: 'text'; text: string; final: boolean }
   | { type: 'thinking'; text: string; final: boolean }
   | ToolBlock

@@ -1,7 +1,6 @@
 package harness
 
 import (
-	"sync"
 	"time"
 
 	"github.com/lmy375/agent-web/agent-one/chat"
@@ -14,21 +13,17 @@ import (
 type Live[P any] struct {
 	ThreadID string
 	Deps     chat.Deps
+	Thread
 
-	Mu          sync.Mutex
-	Proc        *P
-	State       protocol.ThreadRunState
-	Turn        string
-	TurnStarted time.Time
-	Running     bool
-	Interrupted bool
-	LastActive  time.Time
+	Proc       *P
+	Running    bool
+	LastActive time.Time
 }
 
 func NewLive[P any](threadID string, deps chat.Deps) Live[P] {
 	return Live[P]{
 		ThreadID: threadID, Deps: deps,
-		State: protocol.StateIdle, LastActive: time.Now(),
+		Thread: NewThread(), LastActive: time.Now(),
 	}
 }
 
@@ -43,12 +38,6 @@ func (l *Live[P]) SetState(state protocol.ThreadRunState) {
 	if changed {
 		l.Deps.StateChanged(l.ThreadID)
 	}
-}
-
-func (l *Live[P]) RunState() protocol.ThreadRunState {
-	l.Mu.Lock()
-	defer l.Mu.Unlock()
-	return l.State
 }
 
 // IdleSince reports how long the session has had no process work, and whether

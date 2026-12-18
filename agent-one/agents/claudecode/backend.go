@@ -48,33 +48,25 @@ type Options struct {
 // idle, resumed transparently on the next prompt.
 type Backend struct {
 	chat.NoSteer
+	*harness.Single[*session]
 	opts Options
 	deps chat.Deps
-
-	sessions *harness.Sessions[*session]
 
 	runtime    harness.RuntimeCache
 	resolvedMu sync.Mutex
 	resolved   []resolvedModel
-
-	stop chan struct{}
 }
 
 func New(opts Options, deps chat.Deps) *Backend {
 	if opts.Bin == "" {
 		opts.Bin = "claude"
 	}
-	if opts.IdleTimeout == 0 {
-		opts.IdleTimeout = 15 * time.Minute
-	}
 	b := &Backend{
-		NoSteer:  chat.NoSteer{AgentKind: protocol.KindClaudeCode},
-		opts:     opts,
-		deps:     deps,
-		sessions: harness.NewSessions[*session](),
-		stop:     make(chan struct{}),
+		NoSteer: chat.NoSteer{AgentKind: protocol.KindClaudeCode},
+		opts:    opts,
+		deps:    deps,
 	}
-	go b.sessions.Reap(b.stop, 30*time.Second, opts.IdleTimeout,
+	b.Single = harness.NewSingle[*session](opts.IdleTimeout,
 		func(s *session) (time.Duration, bool) { return s.IdleSince() },
 		func(s *session) { s.StopProcess((*process).Stop) })
 	return b
@@ -262,30 +254,6 @@ func (b *Backend) selectedModel(reported, current string) string {
 
 // --- threads ---
 
-func (b *Backend) session(threadID string) (*session, bool) {
-	return b.sessions.Get(threadID)
-}
-
-func (b *Backend) orCreate(threadID string) *session {
-	return b.sessions.OrCreate(threadID, func() *session {
-		return newSession(threadID, b.deps, b.launcher, b.selectedModel, b.deps.ModelConfig)
-	})
-}
-
-func (b *Backend) RunState(threadID string) protocol.ThreadRunState {
-	if s, ok := b.session(threadID); ok {
-		return s.RunState()
-	}
-	return protocol.StateIdle
-}
-
-func (b *Backend) LiveState(threadID string) chat.LiveState {
-	if s, ok := b.session(threadID); ok {
-		return s.liveState()
-	}
-	return chat.LiveState{}
-}
-
 func (b *Backend) Transcript(_ context.Context, rec chat.ThreadRecord, before string, limit int) (protocol.TranscriptPage, error) {
 	return readTranscript(rec.ThreadID, rec.Cwd, sessionID(rec), before, limit)
 }
@@ -307,25 +275,27 @@ func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 	if cfg := b.deps.ModelConfig(); cfg.Active() && (rec.Options.Model == nil || *rec.Options.Model != cfg.Model) {
 		b.deps.Registry.Update(rec.ThreadID, func(r *chat.ThreadRecord) { r.Options.Model = protocol.Ptr(cfg.Model) })
 	}
-	return b.orCreate(rec.ThreadID).prompt(ctx, rec, cmd)
+	return b.OrCreate(rec.ThreadID, func() *session {
+		return newSession(rec.ThreadID, b.deps, b.launcher, b.selectedModel, b.deps.ModelConfig)
+	}).prompt(ctx, rec, cmd)
 }
 
 func (b *Backend) Interrupt(ctx context.Context, threadID string) error {
-	if s, ok := b.session(threadID); ok {
+	if s, ok := b.Get(threadID); ok {
 		return s.interrupt(ctx)
 	}
 	return nil
 }
 
 func (b *Backend) SetOptions(ctx context.Context, rec chat.ThreadRecord) error {
-	if s, ok := b.session(rec.ThreadID); ok {
+	if s, ok := b.Get(rec.ThreadID); ok {
 		return s.applyOptions(ctx, rec)
 	}
 	return nil // A cold thread only needed the record, which the service stored.
 }
 
 func (b *Backend) Respond(_ context.Context, threadID, requestID string, d protocol.InteractionDecision) error {
-	s, ok := b.session(threadID)
+	s, ok := b.Get(threadID)
 	if !ok {
 		return protocol.Errorf(protocol.CodeInteractionNotPending, "no pending interaction %s", requestID)
 	}
@@ -333,7 +303,7 @@ func (b *Backend) Respond(_ context.Context, threadID, requestID string, d proto
 }
 
 func (b *Backend) StopTask(ctx context.Context, threadID, taskID string) error {
-	s, ok := b.session(threadID)
+	s, ok := b.Get(threadID)
 	if !ok {
 		return protocol.Errorf(protocol.CodeTaskNotFound, "no background task %s", taskID)
 	}
@@ -341,18 +311,9 @@ func (b *Backend) StopTask(ctx context.Context, threadID, taskID string) error {
 }
 
 func (b *Backend) Discard(_ context.Context, rec chat.ThreadRecord) error {
-	if s, ok := b.sessions.Delete(rec.ThreadID); ok {
-		s.StopProcess((*process).Stop)
-	}
+	b.Stop(rec.ThreadID)
 	if path := transcriptPath(rec.Cwd, sessionID(rec)); path != "" {
 		_ = os.Remove(path)
 	}
 	return nil
-}
-
-func (b *Backend) Close() {
-	close(b.stop)
-	for _, s := range b.sessions.TakeAll() {
-		s.StopProcess((*process).Stop)
-	}
 }

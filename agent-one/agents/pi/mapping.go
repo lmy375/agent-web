@@ -194,25 +194,6 @@ func promptImages(images []protocol.ImageBlock) []map[string]any {
 	return out
 }
 
-// classify reads a failed assistant message's error so the client can render
-// and retry by code rather than by reading the message.
-func classify(message string) protocol.StreamErrorCode {
-	lower := strings.ToLower(message)
-	switch {
-	case strings.Contains(lower, "rate limit"), strings.Contains(lower, "rate_limit"),
-		strings.Contains(lower, "429"), strings.Contains(lower, "overloaded"):
-		return protocol.ErrRateLimited
-	case strings.Contains(lower, "context"), strings.Contains(lower, "too long"),
-		strings.Contains(lower, "exceeds"), strings.Contains(lower, "max_tokens"):
-		return protocol.ErrContextOverflow
-	case strings.Contains(lower, "401"), strings.Contains(lower, "unauthorized"),
-		strings.Contains(lower, "api key"), strings.Contains(lower, "credential"),
-		strings.Contains(lower, "authenticat"):
-		return protocol.ErrCredential
-	}
-	return protocol.ErrOther
-}
-
 // model is the subset of pi's Model the descriptor and the context ring need.
 type model struct {
 	ID            string `json:"id"`

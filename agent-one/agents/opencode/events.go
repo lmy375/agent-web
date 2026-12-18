@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/lmy375/agent-web/agent-one/agents/harness"
 	"github.com/lmy375/agent-web/agent-one/chat"
 	"github.com/lmy375/agent-web/agent-one/protocol"
 )
@@ -25,11 +26,11 @@ func (b *Backend) onEvent(raw json.RawMessage) {
 		SessionID string `json:"sessionID"`
 	}
 	_ = json.Unmarshal(frame.Properties, &ref)
-	threadID, ok := b.resolve(ref.SessionID)
+	threadID, ok := b.Resolve(ref.SessionID)
 	if !ok {
 		return
 	}
-	t, ok := b.thread(threadID)
+	t, ok := b.Thread(threadID)
 	if !ok {
 		return
 	}
@@ -158,7 +159,7 @@ func (b *Backend) onMessageUpdated(threadID string, properties json.RawMessage) 
 	}
 	// The message is final: settle it from the parts collected along the way,
 	// so the client replaces its delta assembly with the real blocks.
-	if t, ok := b.thread(threadID); ok {
+	if t, ok := b.Thread(threadID); ok {
 		if blocks, ok := t.settle(payload.Info.ID, t.take(payload.Info.ID)); ok {
 			b.deps.Publish(protocol.AssistantMessage(threadID, payload.Info.ID, blocks, nil))
 		}
@@ -180,7 +181,7 @@ func (b *Backend) onMessageUpdated(threadID string, properties json.RawMessage) 
 			// count rather than a ring when the maximum is unknown.
 			Categories: []protocol.ContextCategory{},
 		}
-		if t, ok := b.thread(threadID); ok {
+		if t, ok := b.Thread(threadID); ok {
 			t.Mu.Lock()
 			t.ContextUsage = &usage
 			t.Mu.Unlock()
@@ -233,13 +234,10 @@ func (b *Backend) onQuestionAsked(threadID string, t *thread, properties json.Ra
 	var payload struct {
 		ID        string `json:"id"`
 		Questions []struct {
-			Question string `json:"question"`
-			Header   string `json:"header"`
-			Multiple bool   `json:"multiple"`
-			Options  []struct {
-				Label       string `json:"label"`
-				Description string `json:"description"`
-			} `json:"options"`
+			Question string                        `json:"question"`
+			Header   string                        `json:"header"`
+			Multiple bool                          `json:"multiple"`
+			Options  []harness.QuestionOptionInput `json:"options"`
 		} `json:"questions"`
 	}
 	if json.Unmarshal(properties, &payload) != nil || len(payload.Questions) == 0 {
@@ -247,15 +245,7 @@ func (b *Backend) onQuestionAsked(threadID string, t *thread, properties json.Ra
 	}
 	questions := make([]protocol.Question, 0, len(payload.Questions))
 	for _, q := range payload.Questions {
-		options := make([]protocol.QuestionOption, 0, len(q.Options))
-		for _, o := range q.Options {
-			option := protocol.QuestionOption{Label: o.Label}
-			if o.Description != "" {
-				description := o.Description
-				option.Description = &description
-			}
-			options = append(options, option)
-		}
+		options := harness.QuestionOptions(q.Options)
 		// OpenCode keys its answers by position, so the question text is a
 		// stable enough id for the round trip.
 		questions = append(questions, protocol.Question{
@@ -274,7 +264,7 @@ func (b *Backend) addPending(threadID string, t *thread, request protocol.Intera
 	t.pending[request.RequestID] = request
 	t.Mu.Unlock()
 	b.deps.Publish(protocol.InteractionRequested(threadID, request))
-	b.setState(threadID, protocol.StateWaitingInput)
+	b.SetState(threadID, protocol.StateWaitingInput)
 }
 
 // forgetPending drops a request something else answered, so this server's
@@ -303,18 +293,8 @@ func (b *Backend) forgetPending(threadID string, t *thread, properties json.RawM
 	}
 	b.deps.Publish(protocol.InteractionResolved(threadID, requestID, nil))
 	if running {
-		b.setState(threadID, protocol.StateRunning)
+		b.SetState(threadID, protocol.StateRunning)
 	}
-}
-
-func (b *Backend) resolve(sessionID string) (string, bool) {
-	if sessionID == "" {
-		return "", false
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	threadID, ok := b.bySession[sessionID]
-	return threadID, ok
 }
 
 // remember keeps the latest version of one part, in the order the parts first

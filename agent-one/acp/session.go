@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"github.com/lmy375/agent-web/agent-one"
+	"github.com/lmy375/agent-web/agent-one/protocol"
 )
 
 type session struct {
@@ -293,7 +294,7 @@ func (b *bridge) handlePrompt(ctx context.Context, raw json.RawMessage) (any, fu
 		return nil, nil, invalidParams(err)
 	}
 	cmd.Type = agentone.CmdPrompt
-	cmd.ClientMessageID = agentone.NewClientMessageID()
+	cmd.ClientMessageID = protocol.NewID()
 	current := s.beginTurn(cmd.ClientMessageID)
 	if current == nil {
 		return nil, nil, rpcErrorFrom(agentone.Errorf(agentone.CodeThreadBusy, "session is already running a turn"))

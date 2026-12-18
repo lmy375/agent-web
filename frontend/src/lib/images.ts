@@ -3,7 +3,7 @@ import { LocalizedError } from '@/i18n/core'
  *  descriptor and are enforced by the server; these are only what is worth sending at all. */
 import type { ImageBlock, ImageMediaType } from '@/lib/protocol'
 
-export const IMAGE_MEDIA_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const
+const IMAGE_MEDIA_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const
 const MAX_BASE64 = 8_000_000
 /** The vision API downscales anything larger before the model sees it, so doing it here is free. */
 const MAX_EDGE = 1568

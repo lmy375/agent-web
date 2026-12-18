@@ -3,6 +3,9 @@ package harness
 import (
 	"sync"
 	"time"
+
+	"github.com/lmy375/agent-web/agent-one/chat"
+	"github.com/lmy375/agent-web/agent-one/protocol"
 )
 
 // Sessions is a thread-id keyed map of live harness sessions with the shared
@@ -80,5 +83,64 @@ func (s *Sessions[S]) Reap(stop <-chan struct{}, interval, timeout time.Duration
 				}
 			}
 		}
+	}
+}
+
+// SingleSession is the read-side contract of a session owned by Single.
+type SingleSession interface {
+	RunState() protocol.ThreadRunState
+	LiveState() chat.LiveState
+}
+
+// Single is the shared skeleton of a backend that runs one subprocess per live
+// thread: the session map, idle reaping and the read-only backend methods.
+type Single[S SingleSession] struct {
+	sessions *Sessions[S]
+	stop     chan struct{}
+	stopOne  func(S)
+}
+
+func NewSingle[S SingleSession](idleTimeout time.Duration, idle func(S) (time.Duration, bool), stopOne func(S)) *Single[S] {
+	if idleTimeout == 0 {
+		idleTimeout = 15 * time.Minute
+	}
+	b := &Single[S]{sessions: NewSessions[S](), stop: make(chan struct{}), stopOne: stopOne}
+	go b.sessions.Reap(b.stop, 30*time.Second, idleTimeout, idle, stopOne)
+	return b
+}
+
+func (b *Single[S]) Get(threadID string) (S, bool) { return b.sessions.Get(threadID) }
+
+func (b *Single[S]) OrCreate(threadID string, create func() S) S {
+	return b.sessions.OrCreate(threadID, create)
+}
+
+// Stop removes one session and stops the process it held.
+func (b *Single[S]) Stop(threadID string) bool {
+	s, ok := b.sessions.Delete(threadID)
+	if ok {
+		b.stopOne(s)
+	}
+	return ok
+}
+
+func (b *Single[S]) RunState(threadID string) protocol.ThreadRunState {
+	if s, ok := b.Get(threadID); ok {
+		return s.RunState()
+	}
+	return protocol.StateIdle
+}
+
+func (b *Single[S]) LiveState(threadID string) chat.LiveState {
+	if s, ok := b.Get(threadID); ok {
+		return s.LiveState()
+	}
+	return chat.LiveState{}
+}
+
+func (b *Single[S]) Close() {
+	close(b.stop)
+	for _, s := range b.sessions.TakeAll() {
+		b.stopOne(s)
 	}
 }

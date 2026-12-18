@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"regexp"
 )
 
 // CommandType discriminates what the client posted to /threads/{id}/input.
@@ -19,10 +18,6 @@ const (
 	CmdInteractionResponse CommandType = "interaction_response" // resolves one pending request
 	CmdStopTask            CommandType = "stop_task"            // Claude: stop_task control request
 )
-
-// ulidPattern is Crockford base32; a prompt's client_message_id is the
-// idempotency key of owner-originated input.
-var ulidPattern = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{26}$`)
 
 // ClientCommand is decoded once from the request body. The union is flat
 // because it only ever travels inbound and Validate pins which fields each
@@ -49,8 +44,8 @@ type ClientCommand struct {
 func (c ClientCommand) Validate() error {
 	switch c.Type {
 	case CmdPrompt:
-		if !ulidPattern.MatchString(c.ClientMessageID) {
-			return Errorf(CodeBadRequest, "client_message_id must be a ULID")
+		if c.ClientMessageID == "" || len(c.ClientMessageID) > 128 {
+			return Errorf(CodeBadRequest, "client_message_id must be 1-128 bytes")
 		}
 		if c.Text == "" && len(c.Images) == 0 {
 			return Errorf(CodeBadRequest, "a prompt needs text or images")

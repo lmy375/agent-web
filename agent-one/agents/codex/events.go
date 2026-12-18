@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lmy375/agent-web/agent-one/agents/harness"
 	"github.com/lmy375/agent-web/agent-one/chat"
 	"github.com/lmy375/agent-web/agent-one/protocol"
 )
@@ -42,11 +43,11 @@ func (b *Backend) onNotification(method string, params json.RawMessage) {
 		return
 	}
 
-	threadID, ok := b.resolve(ref.ThreadID)
+	threadID, ok := b.Resolve(ref.ThreadID)
 	if !ok {
 		return
 	}
-	t, ok := b.thread(threadID)
+	t, ok := b.Thread(threadID)
 	if !ok {
 		return
 	}
@@ -71,7 +72,7 @@ func (b *Backend) onNotification(method string, params json.RawMessage) {
 		started := t.TurnStarted
 		t.Mu.Unlock()
 		b.deps.Publish(protocol.TurnStarted(threadID, clientMessageID, started))
-		b.setState(threadID, protocol.StateRunning)
+		b.SetState(threadID, protocol.StateRunning)
 
 	case "turn/completed":
 		b.onTurnCompleted(threadID, t, params)
@@ -141,7 +142,7 @@ func (b *Backend) onNotification(method string, params json.RawMessage) {
 		t.errorNotified = true
 		t.Mu.Unlock()
 		message := payload.Error.Message
-		b.deps.Publish(protocol.StreamError(threadID, classifyMessage(message), message, false))
+		b.deps.Publish(protocol.StreamError(threadID, harness.ClassifyError("", message, 0), message, false))
 	}
 }
 
@@ -176,10 +177,10 @@ func (b *Backend) onTurnCompleted(threadID string, t *thread, params json.RawMes
 
 	if payload.Turn.Error != nil && !interrupted && !errorNotified {
 		message := payload.Turn.Error.Message
-		b.deps.Publish(protocol.StreamError(threadID, classifyMessage(message), message, false))
+		b.deps.Publish(protocol.StreamError(threadID, harness.ClassifyError("", message, 0), message, false))
 	}
 	b.deps.Publish(protocol.TurnFinished(threadID, clientMessageID, summary))
-	b.setState(threadID, protocol.StateIdle)
+	b.SetState(threadID, protocol.StateIdle)
 	b.deps.Registry.Touch(threadID)
 }
 
@@ -271,12 +272,12 @@ func decodeOutputDelta(params json.RawMessage) string {
 func (b *Backend) onRequest(id json.RawMessage, method string, params json.RawMessage) {
 	var ref threadRef
 	_ = json.Unmarshal(params, &ref)
-	threadID, known := b.resolve(ref.ThreadID)
+	threadID, known := b.Resolve(ref.ThreadID)
 	if !known {
 		b.declineUnknown(id, method)
 		return
 	}
-	t, ok := b.thread(threadID)
+	t, ok := b.Thread(threadID)
 	if !ok {
 		b.declineUnknown(id, method)
 		return
@@ -294,13 +295,13 @@ func (b *Backend) onRequest(id json.RawMessage, method string, params json.RawMe
 	t.pending[requestID] = &approval{rpcID: id, method: method, request: request}
 	t.Mu.Unlock()
 	b.deps.Publish(protocol.InteractionRequested(threadID, request))
-	b.setState(threadID, protocol.StateWaitingInput)
+	b.SetState(threadID, protocol.StateWaitingInput)
 }
 
 // declineUnknown answers a request nothing can be done with, rather than
 // leaving the harness blocked on a reply that will never come.
 func (b *Backend) declineUnknown(id json.RawMessage, method string) {
-	server := b.server.Current()
+	server := b.CurrentServer()
 	if server == nil {
 		return
 	}
@@ -349,27 +350,16 @@ func approvalPayload(method string, params json.RawMessage) (protocol.Interactio
 	case "item/tool/requestUserInput":
 		var payload struct {
 			Questions []struct {
-				ID      string `json:"id"`
-				Header  string `json:"header"`
-				Prompt  string `json:"prompt"`
-				Options []struct {
-					Label       string `json:"label"`
-					Description string `json:"description"`
-				} `json:"options"`
+				ID      string                        `json:"id"`
+				Header  string                        `json:"header"`
+				Prompt  string                        `json:"prompt"`
+				Options []harness.QuestionOptionInput `json:"options"`
 			} `json:"questions"`
 		}
 		_ = json.Unmarshal(params, &payload)
 		questions := make([]protocol.Question, 0, len(payload.Questions))
 		for _, q := range payload.Questions {
-			options := make([]protocol.QuestionOption, 0, len(q.Options))
-			for _, o := range q.Options {
-				option := protocol.QuestionOption{Label: o.Label}
-				if o.Description != "" {
-					description := o.Description
-					option.Description = &description
-				}
-				options = append(options, option)
-			}
+			options := harness.QuestionOptions(q.Options)
 			prompt := q.Prompt
 			if prompt == "" {
 				prompt = q.Header
@@ -431,7 +421,7 @@ func (b *Backend) resolveAllPending(threadID string, t *thread) {
 	if len(open) == 0 {
 		return
 	}
-	server := b.server.Current()
+	server := b.CurrentServer()
 	for _, a := range open {
 		if server != nil {
 			_ = server.respond(a.rpcID, approvalResult(a.method, protocol.InteractionDecision{Type: protocol.DecisionDeny}))
@@ -440,30 +430,11 @@ func (b *Backend) resolveAllPending(threadID string, t *thread) {
 	}
 }
 
-// resolve maps a Codex thread id to ours from the live mapping; a thread the
-// app-server knows about after its own restart is re-registered by openThread
-// on the next prompt.
-func (b *Backend) resolve(nativeID string) (string, bool) {
-	if nativeID == "" {
-		return "", false
-	}
-	b.mu.Lock()
-	threadID, ok := b.byNative[nativeID]
-	b.mu.Unlock()
-	return threadID, ok
-}
-
 func (b *Backend) noticeEverywhere(kind protocol.NoticeKind, message string) {
 	if message == "" {
 		return
 	}
-	b.mu.Lock()
-	ids := make([]string, 0, len(b.threads))
-	for id := range b.threads {
-		ids = append(ids, id)
-	}
-	b.mu.Unlock()
-	for _, id := range ids {
+	for _, id := range b.ThreadIDs() {
 		b.deps.Publish(protocol.Notice(id, kind, message))
 	}
 }
@@ -484,17 +455,4 @@ func rateLimitMessage(params json.RawMessage) string {
 		return ""
 	}
 	return fmt.Sprintf("Codex usage is at %.0f%% of the current window", payload.RateLimits.Primary.UsedPercent)
-}
-
-func classifyMessage(message string) protocol.StreamErrorCode {
-	lower := strings.ToLower(message)
-	switch {
-	case strings.Contains(lower, "rate limit"), strings.Contains(lower, "usage limit"), strings.Contains(lower, "too many requests"):
-		return protocol.ErrRateLimited
-	case strings.Contains(lower, "context window"), strings.Contains(lower, "too long"):
-		return protocol.ErrContextOverflow
-	case strings.Contains(lower, "login"), strings.Contains(lower, "auth"), strings.Contains(lower, "credential"):
-		return protocol.ErrCredential
-	}
-	return protocol.ErrOther
 }

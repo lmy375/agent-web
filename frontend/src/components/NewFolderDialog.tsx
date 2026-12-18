@@ -1,7 +1,8 @@
 import { asDisplayError, type DisplayError } from '@/i18n/core'
 import { useI18n } from '@/i18n'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { api } from '@/lib/api'
+import { useEscape } from '@/lib/useEscape'
 import { Button } from './ui/button'
 import { Input } from './ui/field'
 
@@ -18,13 +19,7 @@ export function NewFolderDialog({ dir, onClose, onCreated }: { dir: string; onCl
   const trimmed = name.trim()
   const valid = trimmed !== '' && trimmed !== '.' && trimmed !== '..' && !/[/\\]/.test(trimmed)
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onClose])
+  useEscape(onClose)
 
   async function create() {
     if (!valid || busy) return

@@ -26,9 +26,7 @@ type session struct {
 	// turnUsage is each assistant message's accounting keyed by message id.
 	// The CLI writes one assistant line per content block and repeats the
 	// message's whole usage on each, so an id is overwritten rather than added.
-	turnUsage    map[string]protocol.Usage
-	contextUsage *protocol.ContextUsage
-	lastTurn     *protocol.TurnSummary
+	turnUsage map[string]protocol.Usage
 	// backgroundTasks is the live set the CLI last reported. It belongs to one
 	// process, so a restart empties it and the next change repopulates it.
 	backgroundTasks []protocol.BackgroundTask
@@ -83,7 +81,7 @@ func (s *session) settle() {
 	s.SetState(protocol.StateIdle)
 }
 
-func (s *session) liveState() chat.LiveState {
+func (s *session) LiveState() chat.LiveState {
 	s.Mu.Lock()
 	defer s.Mu.Unlock()
 	requests := make([]protocol.InteractionRequest, 0, len(s.pending))
@@ -92,18 +90,14 @@ func (s *session) liveState() chat.LiveState {
 	}
 	tasks := make([]protocol.BackgroundTask, len(s.backgroundTasks))
 	copy(tasks, s.backgroundTasks)
-	var current *protocol.RunningTurn
+	var usage *protocol.Usage
 	if !s.TurnStarted.IsZero() {
 		spent := s.spent()
-		current = &protocol.RunningTurn{ClientMessageID: s.Turn, StartedAt: s.TurnStarted, Usage: &spent}
+		usage = &spent
 	}
-	return chat.LiveState{
-		Pending:         requests,
-		ContextUsage:    s.contextUsage,
-		CurrentTurn:     current,
-		LastTurn:        s.lastTurn,
-		BackgroundTasks: tasks,
-	}
+	state := s.Thread.Live(requests, usage)
+	state.BackgroundTasks = tasks
+	return state
 }
 
 // spent totals what this turn has cost so far. The caller holds the lock.
@@ -601,7 +595,7 @@ func (s *session) onResult(raw json.RawMessage) {
 	summary.StartedAt, summary.FinishedAt = s.TurnStarted, time.Now().UTC()
 	s.TurnStarted = time.Time{}
 	s.turnUsage = map[string]protocol.Usage{}
-	s.lastTurn = &summary
+	s.LastTurn = &summary
 	// Every message of the turn is complete; nothing is left to append to.
 	s.assembled = map[string][]protocol.ContentBlock{}
 	s.Mu.Unlock()
@@ -637,7 +631,7 @@ func (s *session) refreshContextUsage() {
 	}
 	usage := contextUsage(raw)
 	s.Mu.Lock()
-	s.contextUsage = &usage
+	s.ContextUsage = &usage
 	s.Mu.Unlock()
 	s.Publish(protocol.ContextUsageChanged(s.ThreadID, usage))
 }

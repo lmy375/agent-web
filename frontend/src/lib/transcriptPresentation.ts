@@ -4,7 +4,7 @@ export type ActivityEntry =
   | { kind: 'thinking'; id: string; text: string; streaming: boolean }
   | { kind: 'tool'; id: string; block: ToolBlock }
 
-export type TranscriptRow =
+type TranscriptRow =
   | { kind: 'item'; id: string; item: Exclude<Item, { kind: 'assistant' }> }
   | { kind: 'text'; id: string; text: string }
   | { kind: 'activity'; id: string; entries: ActivityEntry[] }

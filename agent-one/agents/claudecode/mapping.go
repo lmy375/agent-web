@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/lmy375/agent-web/agent-one/agents/harness"
 	"github.com/lmy375/agent-web/agent-one/protocol"
 )
 
@@ -198,18 +199,7 @@ func resultError(r rawResult) (protocol.StreamErrorCode, string, bool) {
 	if message == "" {
 		message = r.Subtype
 	}
-	lower := strings.ToLower(message + " " + r.Subtype)
-	switch {
-	case strings.Contains(lower, "rate limit"), strings.Contains(lower, "429"):
-		return protocol.ErrRateLimited, message, true
-	case strings.Contains(lower, "max_tokens"), strings.Contains(lower, "prompt is too long"),
-		strings.Contains(lower, "context low"), strings.Contains(lower, "context_overflow"):
-		return protocol.ErrContextOverflow, message, true
-	case strings.Contains(lower, "authenticat"), strings.Contains(lower, "credential"),
-		strings.Contains(lower, "oauth"), strings.Contains(lower, "401"):
-		return protocol.ErrCredential, message, true
-	}
-	return protocol.ErrOther, message, true
+	return harness.ClassifyError("", message+" "+r.Subtype, 0), message, true
 }
 
 // rawContextUsage is the get_context_usage control response.

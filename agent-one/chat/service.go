@@ -2,8 +2,6 @@ package chat
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"os"
 	"sort"
 	"strings"
@@ -233,7 +231,7 @@ func (s *Service) CreateThread(ctx context.Context, req protocol.CreateThreadReq
 	}
 	now := time.Now().UTC()
 	rec := ThreadRecord{
-		ThreadID:  string(req.AgentKind) + ":" + newID(),
+		ThreadID:  string(req.AgentKind) + ":" + protocol.NewID(),
 		AgentKind: req.AgentKind,
 		Cwd:       cwd,
 		Options:   runtime.Defaults.Merge(req.Options),
@@ -451,14 +449,4 @@ func titleFrom(text string) string {
 		return strings.TrimSpace(string(runes[:59])) + "\u2026"
 	}
 	return line
-}
-
-func newID() string {
-	raw := make([]byte, 16)
-	_, _ = rand.Read(raw)
-	// RFC 4122 version 4, so the id is also usable as a `claude --session-id`.
-	raw[6] = raw[6]&0x0f | 0x40
-	raw[8] = raw[8]&0x3f | 0x80
-	hexed := hex.EncodeToString(raw)
-	return hexed[0:8] + "-" + hexed[8:12] + "-" + hexed[12:16] + "-" + hexed[16:20] + "-" + hexed[20:]
 }

@@ -334,9 +334,8 @@ cd agent-one && go build -o agent-one ./cmd/agent-one
 | `agent-one new --agent KIND [--cwd DIR] [--model MODEL] [--set k=v]... [--prompt TEXT] [--json]` | Create a session for any agent; with `--prompt` stream events until the turn ends (`--json` emits one SDK event per line) |
 | `agent-one acp [--agent KIND]` | Serve the ACP bridge over stdio |
 
-The CLI reads `AGENT_ONE_*` environment variables first and falls back to
-`AGENT_WEB_*`, with the same defaults, so it sees the same sessions and harness
-paths as the web server.
+The CLI reads the same `AGENT_WEB_*` environment variables with the same
+defaults, so it sees the same sessions and harness paths as the web server.
 
 `agent-one acp` speaks the Agent Client Protocol (JSON-RPC 2.0, one JSON
 message per line on stdio): `initialize`, `session/new`, `session/load`,
@@ -443,7 +442,7 @@ Three design decisions worth calling out:
   `confirm`, `input`, `editor`) do reach the browser, as questions.
 - One turn runs per thread at a time. A prompt sent while a turn is running is
   refused with `thread_busy`; press Stop first, or steer if the agent supports it.
-- A prompt carries a ULID. Re-sending the same one is a no-op, and the same id
+- A prompt carries a random id. Re-sending the same one is a no-op, and the same id
   with different content is a conflict — so a retry after a dropped connection
   cannot double a turn. The ledger lives in memory: a restart forgets it, which
   costs one duplicated turn at worst, never a lost one.

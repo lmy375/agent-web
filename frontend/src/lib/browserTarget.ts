@@ -1,4 +1,4 @@
-export type BrowserTarget =
+type BrowserTarget =
   | { kind: 'local'; src: string }
   | { kind: 'remote'; url: string }
   | { kind: 'invalid' }

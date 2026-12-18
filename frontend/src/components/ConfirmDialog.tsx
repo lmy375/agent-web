@@ -1,5 +1,6 @@
-import { useEffect, useId } from 'react'
+import { useId } from 'react'
 import { useI18n } from '@/i18n'
+import { useEscape } from '@/lib/useEscape'
 import { Button } from './ui/button'
 
 /** The one question worth stopping for, asked in this page's own voice rather
@@ -15,13 +16,7 @@ export function ConfirmDialog({ title, message, confirmLabel, onConfirm, onClose
   const { t } = useI18n()
   const titleID = useId()
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onClose])
+  useEscape(onClose)
 
   return (
     <div className="fixed inset-0 z-30 flex items-start justify-center bg-ink/25 p-6 pt-[16vh]" onClick={onClose}>
