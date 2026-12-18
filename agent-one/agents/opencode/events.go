@@ -159,7 +159,7 @@ func (b *Backend) onMessageUpdated(threadID string, properties json.RawMessage) 
 	// The message is final: settle it from the parts collected along the way,
 	// so the client replaces its delta assembly with the real blocks.
 	if t, ok := b.thread(threadID); ok {
-		if blocks := contentBlocks(t.take(payload.Info.ID)); len(blocks) > 0 {
+		if blocks, ok := t.settle(payload.Info.ID, t.take(payload.Info.ID)); ok {
 			b.deps.Publish(protocol.AssistantMessage(threadID, payload.Info.ID, blocks, nil))
 		}
 		t.Mu.Lock()
@@ -350,6 +350,24 @@ func (t *thread) take(messageID string) []part {
 	delete(t.assembling, messageID)
 	delete(t.blocks, messageID)
 	return parts
+}
+
+// settle returns one assistant message's blocks only on the first report, so
+// the SSE update and the prompt response cannot publish it twice.
+func (t *thread) settle(messageID string, parts []part) ([]protocol.ContentBlock, bool) {
+	blocks := contentBlocks(parts)
+	if len(blocks) == 0 {
+		return nil, false
+	}
+	t.Mu.Lock()
+	defer t.Mu.Unlock()
+	if t.announced[messageID] {
+		return nil, false
+	}
+	t.announced[messageID] = true
+	delete(t.assembling, messageID)
+	delete(t.blocks, messageID)
+	return blocks, true
 }
 
 // blockIndex is where one part's content belongs in its message, assigned on

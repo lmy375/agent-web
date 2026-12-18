@@ -51,6 +51,9 @@ type thread struct {
 	// OpenCode announces a finished message without repeating its content and
 	// the protocol's assistant_message has to carry the final blocks.
 	assembling map[string][]part
+	// announced marks assistant messages already published, because the SSE
+	// event and the prompt response can arrive in either order.
+	announced map[string]bool
 	// blocks numbers each message's parts in the order they are first seen.
 	// OpenCode numbers nothing itself, and two blocks claiming one index make
 	// the client drop whichever arrives second.
@@ -64,7 +67,8 @@ func newThread() *thread {
 		pending:   map[string]protocol.InteractionRequest{},
 		turnUsage: map[string]protocol.Usage{},
 		parts:     map[string]string{}, assembling: map[string][]part{},
-		blocks: map[string]map[string]int{}, tools: map[string]bool{},
+		announced: map[string]bool{},
+		blocks:    map[string]map[string]int{}, tools: map[string]bool{},
 	}
 }
 
@@ -454,6 +458,12 @@ func (b *Backend) runTurn(server *serverProcess, rec chat.ThreadRecord, sessionI
 			b.deps.Publish(protocol.StreamError(rec.ThreadID, code, text, false))
 		} else {
 			status = protocol.TurnInterrupted
+		}
+	}
+
+	if t, ok := b.thread(rec.ThreadID); ok && response.Info.ID != "" {
+		if blocks, ok := t.settle(response.Info.ID, response.Parts); ok {
+			b.deps.Publish(protocol.AssistantMessage(rec.ThreadID, response.Info.ID, blocks, nil))
 		}
 	}
 
