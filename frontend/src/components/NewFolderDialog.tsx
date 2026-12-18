@@ -1,7 +1,7 @@
-import { asDisplayError, type DisplayError } from '@/i18n/core'
 import { useI18n } from '@/i18n'
 import { useState } from 'react'
 import { api } from '@/lib/api'
+import { useAction } from '@/lib/useAction'
 import { useEscape } from '@/lib/useEscape'
 import { Button } from './ui/button'
 import { Input } from './ui/field'
@@ -14,8 +14,7 @@ function joinPath(dir: string, name: string): string {
 export function NewFolderDialog({ dir, onClose, onCreated }: { dir: string; onClose: () => void; onCreated: (dir: string) => void }) {
   const { t, formatError } = useI18n()
   const [name, setName] = useState('')
-  const [problem, setProblem] = useState<DisplayError | null>(null)
-  const [busy, setBusy] = useState(false)
+  const { busy, problem, run } = useAction('error.file_invalid')
   const trimmed = name.trim()
   const valid = trimmed !== '' && trimmed !== '.' && trimmed !== '..' && !/[/\\]/.test(trimmed)
 
@@ -23,16 +22,10 @@ export function NewFolderDialog({ dir, onClose, onCreated }: { dir: string; onCl
 
   async function create() {
     if (!valid || busy) return
-    setBusy(true)
-    setProblem(null)
-    try {
+    await run(async () => {
       await api.files.mkdir(joinPath(dir, trimmed))
       onCreated(dir)
-    } catch (error) {
-      setProblem(asDisplayError(error, 'error.file_invalid'))
-    } finally {
-      setBusy(false)
-    }
+    })
   }
 
   return (

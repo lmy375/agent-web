@@ -38,16 +38,9 @@ type acpModelChoice struct {
 // levels. The ACP session is throwaway: it is closed and its log deleted
 // before the probe returns, so the owner's session list stays clean.
 func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.AgentRuntimeInfo {
-	info := protocol.AgentRuntimeInfo{
-		DefaultCwd: b.opts.DefaultCwd,
-		Defaults:   protocol.ThreadOptions{Settings: map[string]string{}},
-		Models:     []protocol.ModelOption{},
-		Groups:     []protocol.OptionGroup{},
-		Commands:   []protocol.SlashCommandInfo{},
-	}
+	info := harness.Info(b.opts.DefaultCwd, protocol.ThreadOptions{}, nil)
 	if !harness.OnPath(b.opts.Bin) {
-		info.UnavailableReason = protocol.Ptr("the `dsh` CLI is not on PATH; install it with `npm i -g @deepseek-ai/dsh` or set AGENT_WEB_DSH_PATH")
-		return info
+		return harness.Unavailable(info, "the `dsh` CLI is not on PATH; install it with `npm i -g @deepseek-ai/dsh` or set AGENT_WEB_DSH_PATH")
 	}
 	cwd := harness.DefaultCwd(b.opts.DefaultCwd)
 	args := []string{"--profile", "acp"}
@@ -55,8 +48,7 @@ func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.
 	if cfg.Active() {
 		patch := filepath.Join(b.workDir(), fmt.Sprintf("probe-%d.yaml", time.Now().UnixNano()))
 		if err := harness.WriteFileAtomic(patch, []byte(providerPatch(cfg)), 0o600); err != nil {
-			info.UnavailableReason = protocol.Ptr("cannot write dsh patch: " + err.Error())
-			return info
+			return harness.Unavailable(info, "cannot write dsh patch: "+err.Error())
 		}
 		defer os.Remove(patch)
 		args = append(args, "--patch", patch)
@@ -65,8 +57,7 @@ func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.
 
 	configOptions, err := b.acpProbe(ctx, cwd, args, env)
 	if err != nil {
-		info.UnavailableReason = protocol.Ptr(err.Error())
-		return info
+		return harness.Unavailable(info, err.Error())
 	}
 	if cfg.Active() {
 		id := providerID + "/" + cfg.Model
@@ -91,8 +82,7 @@ func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.
 		}
 	}
 	if len(info.Models) == 0 {
-		info.UnavailableReason = protocol.Ptr("dsh reported no models; run `dsh` and sign in, or configure a provider API key")
-		return info
+		return harness.Unavailable(info, "dsh reported no models; run `dsh` and sign in, or configure a provider API key")
 	}
 	if info.Defaults.Model == nil {
 		info.Defaults.Model = protocol.Ptr(info.Models[0].ID)

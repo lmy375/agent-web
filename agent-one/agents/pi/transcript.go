@@ -1,9 +1,7 @@
 package pi
 
 import (
-	"bufio"
 	"encoding/json"
-	"os"
 	"slices"
 	"time"
 
@@ -29,31 +27,26 @@ type fileEntry struct {
 // types, so history and a live stream render identically.
 func readTranscript(threadID, path, before string, limit int) (protocol.TranscriptPage, error) {
 	empty := protocol.TranscriptPage{Entries: []protocol.TranscriptEntry{}}
-	file, err := os.Open(path)
-	if os.IsNotExist(err) {
-		// pi writes the file once the first assistant message exists, so a
-		// thread that has not had a reply yet has no file.
-		return empty, nil
-	}
-	if err != nil {
-		return protocol.TranscriptPage{}, protocol.Errorf(protocol.CodeInternal, "cannot read session file: %v", err)
+	// pi writes the file once the first assistant message exists, so a thread
+	// that has not had a reply yet has no file.
+	file, err := harness.OpenTranscript(path, "session file")
+	if err != nil || file == nil {
+		return empty, err
 	}
 	defer file.Close()
 
 	entries := []fileEntry{}
 	byID := map[string]int{}
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 64<<10), maxLineBytes)
-	for scanner.Scan() {
+	err = harness.ScanLines(file, "session file", maxLineBytes, func(raw []byte) {
 		var entry fileEntry
-		if json.Unmarshal(scanner.Bytes(), &entry) != nil || entry.Type == "session" || entry.ID == "" {
-			continue
+		if json.Unmarshal(raw, &entry) != nil || entry.Type == "session" || entry.ID == "" {
+			return
 		}
 		byID[entry.ID] = len(entries)
 		entries = append(entries, entry)
-	}
-	if err := scanner.Err(); err != nil {
-		return protocol.TranscriptPage{}, protocol.Errorf(protocol.CodeInternal, "cannot read session file: %v", err)
+	})
+	if err != nil {
+		return protocol.TranscriptPage{}, err
 	}
 
 	// Walk from the last entry to the root; a branch pi abandoned is left out.

@@ -15,14 +15,13 @@ import (
 // CLI says arrives on its reader goroutine and leaves as protocol events; the
 // mutex guards the state those events are derived from.
 type session struct {
-	harness.Live[process]
+	harness.Stdio[process, *pending]
 	launcher func(rec chat.ThreadRecord, resume bool, cfg protocol.ModelConfig) launch
 	// selectedModel turns the model an init message reports into the value the
 	// picker offers for it.
 	selectedModel func(reported, current string) string
 	modelConfig   func() protocol.ModelConfig
 
-	pending map[string]*pending
 	// turnUsage is each assistant message's accounting keyed by message id.
 	// The CLI writes one assistant line per content block and repeats the
 	// message's whole usage on each, so an id is overwritten rather than added.
@@ -49,11 +48,10 @@ type session struct {
 
 func newSession(threadID string, deps chat.Deps, launcher func(chat.ThreadRecord, bool, protocol.ModelConfig) launch, selectedModel func(string, string) string, modelConfig func() protocol.ModelConfig) *session {
 	return &session{
-		Live:            harness.NewLive[process](threadID, deps),
+		Stdio:           harness.NewStdio[process, *pending](threadID, deps),
 		launcher:        launcher,
 		selectedModel:   selectedModel,
 		modelConfig:     modelConfig,
-		pending:         map[string]*pending{},
 		blockTools:      map[int]string{},
 		turnUsage:       map[string]protocol.Usage{},
 		assembled:       map[string][]protocol.ContentBlock{},
@@ -81,7 +79,7 @@ func (s *session) settle() {
 func (s *session) LiveState() chat.LiveState {
 	s.Mu.Lock()
 	defer s.Mu.Unlock()
-	requests := harness.PendingRequests(s.pending, func(p *pending) protocol.InteractionRequest { return p.request })
+	requests := harness.PendingRequests(s.Pending, func(p *pending) protocol.InteractionRequest { return p.request })
 	tasks := make([]protocol.BackgroundTask, len(s.backgroundTasks))
 	copy(tasks, s.backgroundTasks)
 	state := s.Thread.Live(requests, s.TurnUsage(s.spent))
@@ -320,13 +318,13 @@ func (s *session) Respond(_ context.Context, requestID string, decision protocol
 	// between the lookup and the hand-off.
 	s.Mu.Lock()
 	defer s.Mu.Unlock()
-	p, ok := s.pending[requestID]
+	p, ok := s.Pending[requestID]
 	if !ok {
 		return protocol.Errorf(protocol.CodeInteractionNotPending, "no pending interaction %s", requestID)
 	}
 	select {
 	case p.answered <- decision:
-		delete(s.pending, requestID)
+		delete(s.Pending, requestID)
 		return nil
 	default:
 		return protocol.Errorf(protocol.CodeInteractionNotPending, "interaction %s was already answered", requestID)
@@ -357,7 +355,7 @@ func (s *session) onControlRequest(requestID, subtype string, payload json.RawMe
 
 	p := newPending(requestID, request)
 	s.Mu.Lock()
-	s.pending[requestID] = p
+	s.Pending[requestID] = p
 	s.Mu.Unlock()
 	s.Publish(protocol.InteractionRequested(s.ThreadID, p.request))
 	s.SetState(protocol.StateWaitingInput)
@@ -367,7 +365,7 @@ func (s *session) onControlRequest(requestID, subtype string, payload json.RawMe
 	go func() {
 		decision, answered := <-p.answered
 		s.Mu.Lock()
-		delete(s.pending, requestID)
+		delete(s.Pending, requestID)
 		stillRunning := !s.TurnStarted.IsZero()
 		s.Mu.Unlock()
 
@@ -393,8 +391,8 @@ func (s *session) resolveAllPending() {
 	// answer never lands on a closed channel.
 	s.Mu.Lock()
 	defer s.Mu.Unlock()
-	for id, p := range s.pending {
-		delete(s.pending, id)
+	for id, p := range s.Pending {
+		delete(s.Pending, id)
 		close(p.answered)
 	}
 }
@@ -428,16 +426,7 @@ func (s *session) onMessage(kind string, raw json.RawMessage) {
 // arrives with no prompt behind it. The turn is bracketed like any other, with
 // an empty client_message_id saying it was not the owner's.
 func (s *session) openTurn() {
-	s.Mu.Lock()
-	if !s.ClaimTurn("") {
-		s.Mu.Unlock()
-		return
-	}
-	s.turnUsage = map[string]protocol.Usage{}
-	started := s.TurnStarted
-	s.Mu.Unlock()
-	s.Publish(protocol.TurnStarted(s.ThreadID, "", started))
-	s.SetState(protocol.StateRunning)
+	s.OpenTurn(func() { s.turnUsage = map[string]protocol.Usage{} })
 }
 
 type streamEnvelope struct {

@@ -1,7 +1,6 @@
-import { en, type TranslationKey } from './en.ts'
-import { zh } from './zh.ts'
+import { message, messages, type Locale, type TranslationKey } from './messages.ts'
 
-export type Locale = 'en' | 'zh'
+export type { Locale, TranslationKey }
 export type Params = Record<string, string | number>
 /** A thrown error or a server error record rendered without being thrown. */
 export type DisplayError = Error | string | { code?: string; message: string }
@@ -10,9 +9,6 @@ export const LOCALE_OPTIONS: { value: Locale; label: string }[] = [
   { value: 'zh', label: '中文' },
   { value: 'en', label: 'English' },
 ]
-export const messages = { en, zh }
-export type { TranslationKey }
-
 export function resolveLocale(saved: string | null, languages: readonly string[]): Locale {
   if (saved === 'en' || saved === 'zh') return saved
   for (const language of languages) {
@@ -23,7 +19,7 @@ export function resolveLocale(saved: string | null, languages: readonly string[]
 }
 
 export function translate(locale: Locale, key: TranslationKey, params: Params = {}): string {
-  return messages[locale][key].replace(/\{(\w+)\}/g, (placeholder, name: string) =>
+  return message(locale, key).replace(/\{(\w+)\}/g, (placeholder, name: string) =>
     Object.hasOwn(params, name) ? String(params[name]) : placeholder,
   )
 }
@@ -54,7 +50,7 @@ export function errorMessage(locale: Locale, error: DisplayError): string {
   }
   const code = typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : ''
   const key = `error.${code}`
-  if (Object.hasOwn(en, key)) {
+  if (Object.hasOwn(messages, key)) {
     const summary = translate(locale, key as TranslationKey)
     // Preserve server diagnostics, paths and vendor messages verbatim.
     return message && message !== summary ? `${summary}: ${message}` : summary

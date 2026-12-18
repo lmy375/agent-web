@@ -1,4 +1,4 @@
-import { LOCALE_OPTIONS, asDisplayError, type DisplayError } from '@/i18n/core'
+import { LOCALE_OPTIONS } from '@/i18n/core'
 import { useI18n } from '@/i18n'
 import { ArrowLeft, Download, LogOut, RefreshCw } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -12,6 +12,7 @@ import { PanelToggle } from './PanelToggle'
 import { Button } from './ui/button'
 import { Input, Picker, Textarea } from './ui/field'
 import { cn } from '@/lib/utils'
+import { useAction } from '@/lib/useAction'
 
 /** The same cap the server holds, so the count runs out here rather than in a
  *  rejected save. Both count bytes: a prompt reaches two of the harnesses as a
@@ -41,11 +42,11 @@ function SettingsPage({ settings, sidebarOpen }: { settings: WorkspaceSettings; 
    *  on screen rather than the start page. */
   const from = (useLocation().state as { from?: string } | null)?.from ?? '/'
   const [draft, setDraft] = useState<WorkspaceSettings>(settings)
-  const [problem, setProblem] = useState<DisplayError | null>(null)
-  const [busy, setBusy] = useState(false)
+  const { busy, problem, run } = useAction('error.settings_invalid')
   const [models, setModels] = useState<ModelOption[] | null>(null)
-  const [fetchingModels, setFetchingModels] = useState(false)
-  const [modelProblem, setModelProblem] = useState<DisplayError | null>(null)
+  const {
+    busy: fetchingModels, problem: modelProblem, setProblem: setModelProblem, run: runFetchModels,
+  } = useAction('error.model_fetch_failed')
 
   const size = new TextEncoder().encode(draft.system_prompt.text).length
   const tooLong = size > maxSystemPromptBytes
@@ -61,30 +62,19 @@ function SettingsPage({ settings, sidebarOpen }: { settings: WorkspaceSettings; 
   useEffect(() => { void refreshAgents() }, [refreshAgents])
 
   async function save() {
-    setBusy(true)
-    try {
+    await run(async () => {
       await saveSettings({ ...draft, locale: draft.locale || locale })
       // The descriptor lists changed with the model endpoint, and the next
       // screen reads them from the store rather than asking again.
       await refreshAgents()
       navigate(from)
-    } catch (error) {
-      setProblem(asDisplayError(error, 'error.settings_invalid'))
-    } finally {
-      setBusy(false)
-    }
+    })
   }
 
   async function fetchModels() {
-    setFetchingModels(true)
-    setModelProblem(null)
-    try {
+    await runFetchModels(async () => {
       setModels(await api.fetchModels({ base_url: draft.model.base_url.trim(), api_key: draft.model.api_key.trim() }))
-    } catch (error) {
-      setModelProblem(asDisplayError(error, 'error.model_fetch_failed'))
-    } finally {
-      setFetchingModels(false)
-    }
+    })
   }
 
   function clearModel() {

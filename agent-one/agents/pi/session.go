@@ -24,7 +24,7 @@ type pending struct {
 // state those events are derived from, and is never held across a call into
 // deps, because republishing a row reads the run state back.
 type session struct {
-	harness.Live[process]
+	harness.Stdio[process, *pending]
 	launcher    func(rec chat.ThreadRecord, resume bool, cfg protocol.ModelConfig) (launch, error)
 	modelConfig func() protocol.ModelConfig
 	// launchedModel is the fingerprint of the model configuration the live
@@ -32,7 +32,6 @@ type session struct {
 	// endpoint arrives through the process environment.
 	launchedModel string
 
-	pending map[string]*pending
 	// echoed says the owner's prompt has already come back from pi as the
 	// turn's first user message; every later one is a steer.
 	echoed     bool
@@ -53,20 +52,17 @@ type session struct {
 
 func newSession(threadID string, deps chat.Deps, launcher func(chat.ThreadRecord, bool, protocol.ModelConfig) (launch, error), modelConfig func() protocol.ModelConfig) *session {
 	return &session{
-		Live:        harness.NewLive[process](threadID, deps),
+		Stdio:       harness.NewStdio[process, *pending](threadID, deps),
 		launcher:    launcher,
 		modelConfig: modelConfig,
-		pending:     map[string]*pending{},
 		blockTools:  map[int]string{},
 		toolOutput:  map[string]string{},
 	}
 }
 
 func (s *session) LiveState() chat.LiveState {
-	s.Mu.Lock()
-	defer s.Mu.Unlock()
-	requests := harness.PendingRequests(s.pending, func(p *pending) protocol.InteractionRequest { return p.request })
-	return s.Thread.Live(requests, s.TurnUsage(func() protocol.Usage { return s.turnUsage }))
+	return s.LiveView(func(p *pending) protocol.InteractionRequest { return p.request },
+		func() protocol.Usage { return s.turnUsage })
 }
 
 // --- lifecycle ---
@@ -159,7 +155,7 @@ func (s *session) reconcile(state sessionState) {
 func (s *session) onExit(err error) {
 	wasRunning := s.ResetTurn()
 
-	s.cancelPending()
+	s.cancelPending(nil)
 	if wasRunning {
 		message := "the pi process exited"
 		if err != nil {
@@ -173,23 +169,21 @@ func (s *session) onExit(err error) {
 // --- commands ---
 
 func (s *session) prompt(ctx context.Context, rec chat.ThreadRecord, cmd protocol.ClientCommand) error {
-	s.Mu.Lock()
 	// The turn is claimed before the process is even up: a second prompt
 	// racing this one is refused as busy, and the echo pi sends back for
 	// this prompt is the turn's first user message whatever else arrives.
-	if !s.ClaimTurn(cmd.ClientMessageID) {
-		s.Mu.Unlock()
-		return protocol.Errorf(protocol.CodeThreadBusy, "a turn is already running")
+	reset := func() {
+		s.echoed = false
+		s.turnUsage, s.turnCost, s.turnFailed = protocol.Usage{}, 0, false
 	}
-	s.echoed = false
-	s.turnUsage, s.turnCost, s.turnFailed = protocol.Usage{}, 0, false
-	started := s.TurnStarted
-	s.LastActive = time.Now()
-	s.Mu.Unlock()
+	started, err := s.BeginTurn(cmd.ClientMessageID, reset)
+	if err != nil {
+		return err
+	}
 
 	proc, err := s.ensureRunning(ctx, rec)
 	if err != nil {
-		s.abandonTurn()
+		s.Abandon(reset)
 		return err
 	}
 	request := map[string]any{"type": "prompt", "message": cmd.Text}
@@ -199,20 +193,12 @@ func (s *session) prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 	// The response is pi's preflight verdict; it can arrive after the first
 	// events of the turn, which is why the turn was claimed above.
 	if _, err := proc.request(ctx, request, requestTimeout); err != nil {
-		s.abandonTurn()
+		s.Abandon(reset)
 		return protocol.Errorf(protocol.CodeAgentUnavailable, "pi refused the prompt: %v", err)
 	}
 	s.SetState(protocol.StateRunning)
 	s.Publish(protocol.TurnStarted(s.ThreadID, cmd.ClientMessageID, started))
 	return nil
-}
-
-// abandonTurn gives up a turn pi never accepted; no event of it was published.
-func (s *session) abandonTurn() {
-	s.Mu.Lock()
-	s.AbandonTurn()
-	s.Mu.Unlock()
-	s.SetState(protocol.StateIdle)
 }
 
 func (s *session) Interrupt(ctx context.Context) error {
@@ -227,7 +213,7 @@ func (s *session) Interrupt(ctx context.Context) error {
 	}
 	// An extension blocked on a dialog never lets the run settle, so the
 	// dialogs are cancelled before pi is asked to stop.
-	s.cancelPending()
+	s.cancelPending(proc)
 	if _, err := proc.request(ctx, map[string]any{"type": "abort"}, requestTimeout); err != nil {
 		return protocol.Errorf(protocol.CodeAgentUnavailable, "abort failed: %v", err)
 	}
@@ -289,44 +275,21 @@ func (s *session) applyOptions(ctx context.Context, rec chat.ThreadRecord) error
 }
 
 func (s *session) Respond(_ context.Context, requestID string, decision protocol.InteractionDecision) error {
-	s.Mu.Lock()
-	p, ok := s.pending[requestID]
-	delete(s.pending, requestID)
-	proc, running := s.Proc, !s.TurnStarted.IsZero()
-	s.Mu.Unlock()
-	if !ok {
-		return protocol.Errorf(protocol.CodeInteractionNotPending, "no pending interaction %s", requestID)
-	}
-	if proc == nil {
-		s.Publish(protocol.InteractionResolved(s.ThreadID, requestID, nil))
-		return protocol.Errorf(protocol.CodeAgentUnavailable, "%v", harness.ErrGone)
-	}
-	if err := proc.Send(uiResponse(requestID, p.method, decision)); err != nil {
-		s.Publish(protocol.InteractionResolved(s.ThreadID, requestID, nil))
-		return protocol.Errorf(protocol.CodeAgentUnavailable, "cannot answer pi: %v", err)
-	}
-	s.Publish(protocol.InteractionResolved(s.ThreadID, requestID, &decision))
-	if running {
-		s.SetState(protocol.StateRunning)
-	}
-	return nil
+	return s.Answer(requestID, decision, func(proc *process, p *pending) error {
+		if err := proc.Send(uiResponse(requestID, p.method, decision)); err != nil {
+			return protocol.Errorf(protocol.CodeAgentUnavailable, "cannot answer pi: %v", err)
+		}
+		return nil
+	})
 }
 
 // cancelPending ends every unanswered dialog, which is what an interrupt, a
 // finished turn or a dead process does to them. The extension sees each one
 // as cancelled, which is its default answer.
-func (s *session) cancelPending() {
-	s.Mu.Lock()
-	waiting := s.pending
-	s.pending = map[string]*pending{}
-	proc := s.Proc
-	s.Mu.Unlock()
-	for id := range waiting {
-		if proc != nil {
-			_ = proc.Send(map[string]any{"type": "extension_ui_response", "id": id, "cancelled": true})
-		}
-		s.Publish(protocol.InteractionResolved(s.ThreadID, id, nil))
-	}
+func (s *session) cancelPending(proc *process) {
+	s.CancelPending(proc, func(proc *process, id string, _ *pending) {
+		_ = proc.Send(map[string]any{"type": "extension_ui_response", "id": id, "cancelled": true})
+	})
 }
 
 // --- incoming ---
@@ -363,17 +326,10 @@ func (s *session) onEvent(kind string, raw json.RawMessage) {
 // any other turn, with an empty client_message_id saying it was not the
 // owner's.
 func (s *session) openTurn() {
-	s.Mu.Lock()
-	if !s.ClaimTurn("") {
-		s.Mu.Unlock()
-		return
-	}
-	s.echoed = false
-	s.turnUsage, s.turnCost, s.turnFailed = protocol.Usage{}, 0, false
-	started := s.TurnStarted
-	s.Mu.Unlock()
-	s.Publish(protocol.TurnStarted(s.ThreadID, "", started))
-	s.SetState(protocol.StateRunning)
+	s.OpenTurn(func() {
+		s.echoed = false
+		s.turnUsage, s.turnCost, s.turnFailed = protocol.Usage{}, 0, false
+	})
 }
 
 type messageEvent struct {
@@ -555,7 +511,7 @@ func (s *session) onToolUpdate(raw json.RawMessage) {
 // will happen on its own -- no retry, no queued follow-up -- so it is the
 // turn boundary rather than agent_end, which a retry can follow.
 func (s *session) onSettled() {
-	s.cancelPending()
+	s.cancelPending(s.Process())
 
 	s.Mu.Lock()
 	status := protocol.TurnCompleted
@@ -655,7 +611,7 @@ func (s *session) onUIRequest(raw json.RawMessage) {
 	}
 	request := protocol.InteractionRequest{RequestID: req.ID, CreatedAt: time.Now(), Payload: req.question()}
 	s.Mu.Lock()
-	s.pending[req.ID] = &pending{request: request, method: req.Method}
+	s.Pending[req.ID] = &pending{request: request, method: req.Method}
 	s.Mu.Unlock()
 	s.Publish(protocol.InteractionRequested(s.ThreadID, request))
 	s.SetState(protocol.StateWaitingInput)

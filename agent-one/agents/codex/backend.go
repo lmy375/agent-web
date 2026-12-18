@@ -149,42 +149,30 @@ func (b *Backend) onServerExit(err error) {
 // --- runtime probe ---
 
 func (b *Backend) RuntimeInfo(ctx context.Context) protocol.AgentRuntimeInfo {
-	cfg := b.deps.ModelConfig()
-	return b.runtime.Get(cfg.Fingerprint(), ctx, func(ctx context.Context) protocol.AgentRuntimeInfo {
-		return b.probe(ctx, cfg)
-	})
+	return b.runtime.Cached(ctx, b.deps.ModelConfig(), b.probe)
 }
 
 func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.AgentRuntimeInfo {
-	info := protocol.AgentRuntimeInfo{
-		DefaultCwd: b.opts.DefaultCwd,
-		Defaults: protocol.ThreadOptions{Settings: map[string]string{
-			"approvalPolicy": defaultApprovalPolicy,
-			"sandbox":        defaultSandbox,
-			"effort":         "medium",
-		}},
-		Models: []protocol.ModelOption{},
-		Groups: approvalAndSandbox,
-		// The app-server exposes no slash command list; the composer simply
-		// offers none for this kind.
-		Commands: []protocol.SlashCommandInfo{},
-	}
+	// The app-server exposes no slash command list; the composer simply
+	// offers none for this kind.
+	info := harness.Info(b.opts.DefaultCwd, protocol.ThreadOptions{Settings: map[string]string{
+		"approvalPolicy": defaultApprovalPolicy,
+		"sandbox":        defaultSandbox,
+		"effort":         "medium",
+	}}, approvalAndSandbox)
 	if !harness.OnPath(b.opts.Bin) {
-		info.UnavailableReason = protocol.Ptr("the `codex` CLI is not on PATH; install Codex or set AGENT_WEB_CODEX_PATH")
-		return info
+		return harness.Unavailable(info, "the `codex` CLI is not on PATH; install Codex or set AGENT_WEB_CODEX_PATH")
 	}
 	server, err := b.ensureServer(ctx)
 	if err != nil {
-		info.UnavailableReason = protocol.Ptr(err.Error())
-		return info
+		return harness.Unavailable(info, err.Error())
 	}
 	var models struct {
 		Data []modelEntry `json:"data"`
 	}
 	listErr := server.call(ctx, "model/list", map[string]any{}, &models)
 	if listErr != nil && !cfg.Active() {
-		info.UnavailableReason = protocol.Ptr("codex could not list models: " + listErr.Error())
-		return info
+		return harness.Unavailable(info, "codex could not list models: "+listErr.Error())
 	}
 	info.Models = modelOptions(models.Data)
 	if efforts := effortChoices(models.Data); len(efforts) > 0 {

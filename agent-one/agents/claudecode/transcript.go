@@ -1,7 +1,6 @@
 package claudecode
 
 import (
-	"bufio"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -60,13 +59,10 @@ func readTranscript(threadID, cwd, sessionID string, before string, limit int) (
 	if path == "" || sessionID == "" {
 		return protocol.TranscriptPage{Entries: []protocol.TranscriptEntry{}}, nil
 	}
-	file, err := os.Open(path)
-	if os.IsNotExist(err) {
-		// A thread that has never had a turn has no file yet.
-		return protocol.TranscriptPage{Entries: []protocol.TranscriptEntry{}}, nil
-	}
-	if err != nil {
-		return protocol.TranscriptPage{}, protocol.Errorf(protocol.CodeInternal, "cannot read transcript: %v", err)
+	// A thread that has never had a turn has no file yet.
+	file, err := harness.OpenTranscript(path, "transcript")
+	if err != nil || file == nil {
+		return protocol.TranscriptPage{Entries: []protocol.TranscriptEntry{}}, err
 	}
 	defer file.Close()
 
@@ -78,14 +74,12 @@ func readTranscript(threadID, cwd, sessionID string, before string, limit int) (
 	// the entry the first one opened rather than starting its own.
 	assistantAt := map[string]int{}
 
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 64<<10), maxLineBytes)
-	for scanner.Scan() {
+	err = harness.ScanLines(file, "transcript", maxLineBytes, func(raw []byte) {
 		var line transcriptLine
-		if json.Unmarshal(scanner.Bytes(), &line) != nil || line.IsSidechain {
+		if json.Unmarshal(raw, &line) != nil || line.IsSidechain {
 			// A sidechain is a subagent's own conversation; it is shown live
 			// under its Task tool call and has no standalone place in history.
-			continue
+			return
 		}
 		if line.Type == "assistant" {
 			blocks := contentBlocks(line.Message.blocks())
@@ -93,18 +87,20 @@ func readTranscript(threadID, cwd, sessionID string, before string, limit int) (
 				grown := entries[at].Entry.(protocol.AssistantMessageEvent)
 				grown.Blocks = append(grown.Blocks, blocks...)
 				entries[at].Entry = grown
-				continue
+				return
 			}
 			assistantAt[line.Message.ID] = len(entries)
 			message := protocol.AssistantMessage(threadID, line.Message.ID, blocks, nil).At(line.Timestamp)
 			entries = append(entries, harness.Keyed{ID: line.UUID, Entry: message})
-			continue
+			return
 		}
 		for _, entry := range transcriptEntries(threadID, line) {
 			entries = append(entries, harness.Keyed{ID: line.UUID, Entry: entry})
 		}
+	})
+	if err != nil {
+		return protocol.TranscriptPage{}, err
 	}
-
 	return harness.PageEntries(entries, before, limit), nil
 }
 

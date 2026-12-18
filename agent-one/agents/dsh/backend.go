@@ -96,10 +96,7 @@ func (b *Backend) Capabilities() protocol.AgentCapabilities { return capabilitie
 // levels. A failure is an UnavailableReason, never an error: one broken kind
 // must not hide the others.
 func (b *Backend) RuntimeInfo(ctx context.Context) protocol.AgentRuntimeInfo {
-	cfg := b.deps.ModelConfig()
-	return b.runtime.Get(cfg.Fingerprint(), ctx, func(ctx context.Context) protocol.AgentRuntimeInfo {
-		return b.probe(ctx, cfg)
-	})
+	return b.runtime.Cached(ctx, b.deps.ModelConfig(), b.probe)
 }
 
 // --- launch ---

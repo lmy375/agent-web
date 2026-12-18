@@ -86,10 +86,7 @@ func (b *Backend) Capabilities() protocol.AgentCapabilities { return capabilitie
 // defaults and its commands. A failure is an UnavailableReason, never an
 // error: one broken kind must not hide the others.
 func (b *Backend) RuntimeInfo(ctx context.Context) protocol.AgentRuntimeInfo {
-	cfg := b.deps.ModelConfig()
-	return b.runtime.Get(cfg.Fingerprint(), ctx, func(ctx context.Context) protocol.AgentRuntimeInfo {
-		return b.probe(ctx, cfg)
-	})
+	return b.runtime.Cached(ctx, b.deps.ModelConfig(), b.probe)
 }
 
 // probeAnswer sends one probe request and decodes the reply. The second return
@@ -107,22 +104,14 @@ func probeAnswer[T any](ctx context.Context, proc *process, kind string, timeout
 }
 
 func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.AgentRuntimeInfo {
-	info := protocol.AgentRuntimeInfo{
-		DefaultCwd: b.opts.DefaultCwd,
-		Defaults:   protocol.ThreadOptions{Settings: map[string]string{}},
-		Models:     []protocol.ModelOption{},
-		Groups:     []protocol.OptionGroup{thinkingLevels},
-		Commands:   []protocol.SlashCommandInfo{},
-	}
+	info := harness.Info(b.opts.DefaultCwd, protocol.ThreadOptions{}, []protocol.OptionGroup{thinkingLevels})
 	if !harness.OnPath(b.opts.Bin) {
-		info.UnavailableReason = protocol.Ptr("the `pi` CLI is not on PATH; install it with `npm i -g @earendil-works/pi-coding-agent` or set AGENT_WEB_PI_PATH")
-		return info
+		return harness.Unavailable(info, "the `pi` CLI is not on PATH; install it with `npm i -g @earendil-works/pi-coding-agent` or set AGENT_WEB_PI_PATH")
 	}
 	cwd := harness.DefaultCwd(b.opts.DefaultCwd)
 	env, err := b.agentDirEnv(cfg)
 	if err != nil {
-		info.UnavailableReason = protocol.Ptr(err.Error())
-		return info
+		return harness.Unavailable(info, err.Error())
 	}
 	args := []string{"--mode", "rpc", "--no-session"}
 	if cfg.Active() {
@@ -135,8 +124,7 @@ func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.
 		onExit:      func(error) {},
 	})
 	if err != nil {
-		info.UnavailableReason = protocol.Ptr(err.Error())
-		return info
+		return harness.Unavailable(info, err.Error())
 	}
 	defer proc.Stop()
 
@@ -150,12 +138,10 @@ func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.
 	}
 	catalog, reason := probeAnswer[catalogReply](probeCtx, proc, "get_available_models", startupTimeout, "pi returned a model list this build cannot read")
 	if reason != "" {
-		info.UnavailableReason = protocol.Ptr(reason)
-		return info
+		return harness.Unavailable(info, reason)
 	}
 	if len(catalog.Models) == 0 && !cfg.Active() {
-		info.UnavailableReason = protocol.Ptr("no provider is signed in; run `pi` and use /login, or export a provider API key")
-		return info
+		return harness.Unavailable(info, "no provider is signed in; run `pi` and use /login, or export a provider API key")
 	}
 	if cfg.Active() {
 		info.Models = []protocol.ModelOption{{ID: providerID + "/" + cfg.Model, Label: cfg.Model}}
@@ -171,8 +157,7 @@ func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.
 
 	state, reason := probeAnswer[sessionState](probeCtx, proc, "get_state", requestTimeout, "pi returned a state this build cannot read")
 	if reason != "" {
-		info.UnavailableReason = protocol.Ptr(reason)
-		return info
+		return harness.Unavailable(info, reason)
 	}
 	if cfg.Active() {
 		info.Defaults.Model = protocol.Ptr(providerID + "/" + cfg.Model)
@@ -188,8 +173,7 @@ func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.
 	}
 	commands, reason := probeAnswer[commandsReply](probeCtx, proc, "get_commands", requestTimeout, "pi returned a command list this build cannot read")
 	if reason != "" {
-		info.UnavailableReason = protocol.Ptr(reason)
-		return info
+		return harness.Unavailable(info, reason)
 	}
 	for _, c := range commands.Commands {
 		info.Commands = append(info.Commands, protocol.SlashCommandInfo{Name: c.Name, Description: c.Description})

@@ -83,27 +83,16 @@ func (b *Backend) Capabilities() protocol.AgentCapabilities { return capabilitie
 // the only way to ask the CLI for its model and command lists. A failure is an
 // UnavailableReason, never an error: one broken kind must not hide the others.
 func (b *Backend) RuntimeInfo(ctx context.Context) protocol.AgentRuntimeInfo {
-	cfg := b.deps.ModelConfig()
-	return b.runtime.Get(cfg.Fingerprint(), ctx, func(ctx context.Context) protocol.AgentRuntimeInfo {
-		return b.probe(ctx, cfg)
-	})
+	return b.runtime.Cached(ctx, b.deps.ModelConfig(), b.probe)
 }
 
 func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.AgentRuntimeInfo {
-	defaults := protocol.ThreadOptions{
+	info := harness.Info(b.opts.DefaultCwd, protocol.ThreadOptions{
 		Model:    protocol.Ptr("default"),
 		Settings: map[string]string{"permission-mode": "manual", "effort": "high"},
-	}
-	info := protocol.AgentRuntimeInfo{
-		DefaultCwd: b.opts.DefaultCwd,
-		Defaults:   defaults,
-		Models:     []protocol.ModelOption{},
-		Groups:     []protocol.OptionGroup{permissionModes},
-		Commands:   []protocol.SlashCommandInfo{},
-	}
+	}, []protocol.OptionGroup{permissionModes})
 	if !harness.OnPath(b.opts.Bin) {
-		info.UnavailableReason = protocol.Ptr("the `claude` CLI is not on PATH; install Claude Code or set AGENT_WEB_CLAUDE_PATH")
-		return info
+		return harness.Unavailable(info, "the `claude` CLI is not on PATH; install Claude Code or set AGENT_WEB_CLAUDE_PATH")
 	}
 
 	cwd := harness.DefaultCwd(b.opts.DefaultCwd)
@@ -121,8 +110,7 @@ func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.
 		onExit:           func(error) {},
 	})
 	if err != nil {
-		info.UnavailableReason = protocol.Ptr(err.Error())
-		return info
+		return harness.Unavailable(info, err.Error())
 	}
 	defer proc.Stop()
 
@@ -130,17 +118,14 @@ func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.
 	defer cancel()
 	response, err := proc.control(probeCtx, initializeRequest(false), initializeTimeout)
 	if err != nil {
-		info.UnavailableReason = protocol.Ptr("claude did not answer initialize: " + err.Error())
-		return info
+		return harness.Unavailable(info, "claude did not answer initialize: "+err.Error())
 	}
 	var server serverInfo
 	if json.Unmarshal(response, &server) != nil {
-		info.UnavailableReason = protocol.Ptr("claude returned an initialize response this build cannot read")
-		return info
+		return harness.Unavailable(info, "claude returned an initialize response this build cannot read")
 	}
 	if server.Account == nil && !cfg.Active() {
-		info.UnavailableReason = protocol.Ptr("not signed in; run `claude login` or set AGENT_WEB_CLAUDE_OAUTH_TOKEN")
-		return info
+		return harness.Unavailable(info, "not signed in; run `claude login` or set AGENT_WEB_CLAUDE_OAUTH_TOKEN")
 	}
 	info.Models = server.modelOptions()
 	// The resolved models and the list they belong to are replaced together

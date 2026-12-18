@@ -1,7 +1,6 @@
 package dsh
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -97,12 +96,9 @@ func readTranscript(threadID, sessionID, before string, limit int) (protocol.Tra
 	if path == "" {
 		return empty, nil
 	}
-	file, err := os.Open(path)
-	if os.IsNotExist(err) {
-		return empty, nil
-	}
-	if err != nil {
-		return protocol.TranscriptPage{}, protocol.Errorf(protocol.CodeInternal, "cannot read dsh session log: %v", err)
+	file, err := harness.OpenTranscript(path, "dsh session log")
+	if err != nil || file == nil {
+		return empty, err
 	}
 	defer file.Close()
 
@@ -117,19 +113,17 @@ func readTranscript(threadID, sessionID, before string, limit int) (protocol.Tra
 	}
 
 	settled := []harness.Keyed{}
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 64<<10), maxLineBytes)
-	for scanner.Scan() {
+	err = harness.ScanLines(reader, "dsh session log", maxLineBytes, func(raw []byte) {
 		var ev sessionEvent
-		if json.Unmarshal(scanner.Bytes(), &ev) != nil || ev.Type == "" || ev.Type == "session" {
-			continue
+		if json.Unmarshal(raw, &ev) != nil || ev.Type == "" || ev.Type == "session" {
+			return
 		}
 		if keyed, ok := transcriptEntry(threadID, ev); ok {
 			settled = append(settled, keyed)
 		}
-	}
-	if err := scanner.Err(); err != nil {
-		return protocol.TranscriptPage{}, protocol.Errorf(protocol.CodeInternal, "cannot read dsh session log: %v", err)
+	})
+	if err != nil {
+		return protocol.TranscriptPage{}, err
 	}
 	return harness.PageEntries(settled, before, limit), nil
 }

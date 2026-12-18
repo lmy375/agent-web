@@ -17,7 +17,7 @@ import (
 // events; Mu guards the state those events are derived from, and is never held
 // across a call into deps, because republishing a row reads the run state back.
 type session struct {
-	harness.Live[process]
+	harness.Stdio[process, *pending]
 	launcher    func(ctx context.Context, rec chat.ThreadRecord, cfg protocol.ModelConfig) (launch, error)
 	modelConfig func() protocol.ModelConfig
 	// launched is the route fingerprint the live process was initialized with;
@@ -27,7 +27,6 @@ type session struct {
 	// reports itself rather than as a mid-turn crash.
 	initializing bool
 
-	pending map[string]*pending
 	// echoed says the owner's prompt has already come back as the turn's user
 	// message.
 	echoed               bool
@@ -39,19 +38,16 @@ type session struct {
 
 func newSession(threadID string, deps chat.Deps, launcher func(context.Context, chat.ThreadRecord, protocol.ModelConfig) (launch, error), modelConfig func() protocol.ModelConfig) *session {
 	return &session{
-		Live:        harness.NewLive[process](threadID, deps),
+		Stdio:       harness.NewStdio[process, *pending](threadID, deps),
 		launcher:    launcher,
 		modelConfig: modelConfig,
-		pending:     map[string]*pending{},
 		toolInputs:  map[string]json.RawMessage{},
 	}
 }
 
 func (s *session) LiveState() chat.LiveState {
-	s.Mu.Lock()
-	defer s.Mu.Unlock()
-	requests := harness.PendingRequests(s.pending, func(p *pending) protocol.InteractionRequest { return p.request })
-	return s.Thread.Live(requests, s.TurnUsage(func() protocol.Usage { return s.turnUsage }))
+	return s.LiveView(func(p *pending) protocol.InteractionRequest { return p.request },
+		func() protocol.Usage { return s.turnUsage })
 }
 
 // --- lifecycle ---
@@ -193,25 +189,23 @@ func (s *session) endTurnLocked(status protocol.TurnStatus, finished time.Time) 
 // --- commands ---
 
 func (s *session) prompt(ctx context.Context, rec chat.ThreadRecord, cmd protocol.ClientCommand) error {
-	s.Mu.Lock()
 	// The turn is claimed before the process is up: a second prompt racing
 	// this one is refused as busy, and the echo dsh sends back belongs to this
 	// turn whatever else arrives.
-	if !s.ClaimTurn(cmd.ClientMessageID) {
-		s.Mu.Unlock()
-		return protocol.Errorf(protocol.CodeThreadBusy, "a turn is already running")
+	reset := func() {
+		s.echoed = false
+		s.turnStartedPublished = false
+		s.turnUsage = protocol.Usage{}
+		s.toolInputs = map[string]json.RawMessage{}
 	}
-	s.echoed = false
-	s.turnStartedPublished = false
-	s.turnUsage = protocol.Usage{}
-	s.toolInputs = map[string]json.RawMessage{}
-	started := s.TurnStarted
-	s.LastActive = time.Now()
-	s.Mu.Unlock()
+	started, err := s.BeginTurn(cmd.ClientMessageID, reset)
+	if err != nil {
+		return err
+	}
 
 	proc, err := s.ensureRunning(ctx, rec)
 	if err != nil {
-		s.abandonTurn()
+		s.Abandon(reset)
 		return err
 	}
 	params := map[string]any{
@@ -221,7 +215,7 @@ func (s *session) prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 	// Events of the turn can arrive before this response does, which is why
 	// the turn was claimed above and turn/start is published at most once.
 	if _, err := proc.request(ctx, requestTimeout, "session/prompt", params); err != nil {
-		s.abandonTurn()
+		s.Abandon(reset)
 		return protocol.Errorf(protocol.CodeAgentUnavailable, "dsh refused the prompt: %v", err)
 	}
 	s.Mu.Lock()
@@ -238,17 +232,6 @@ func (s *session) prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 		}
 	}
 	return nil
-}
-
-func (s *session) abandonTurn() {
-	s.Mu.Lock()
-	s.AbandonTurn()
-	s.turnStartedPublished = false
-	s.echoed = false
-	s.turnUsage = protocol.Usage{}
-	s.toolInputs = map[string]json.RawMessage{}
-	s.Mu.Unlock()
-	s.SetState(protocol.StateIdle)
 }
 
 func (s *session) Interrupt(_ context.Context) error {
@@ -271,51 +254,28 @@ func (s *session) Interrupt(_ context.Context) error {
 }
 
 func (s *session) Respond(ctx context.Context, requestID string, d protocol.InteractionDecision) error {
-	s.Mu.Lock()
-	p, ok := s.pending[requestID]
-	if ok {
-		delete(s.pending, requestID)
-	}
-	proc, running := s.Proc, !s.TurnStarted.IsZero()
-	s.Mu.Unlock()
-	if !ok {
-		return protocol.Errorf(protocol.CodeInteractionNotPending, "no pending interaction %s", requestID)
-	}
-	if proc == nil {
-		s.Publish(protocol.InteractionResolved(s.ThreadID, requestID, nil))
-		return protocol.Errorf(protocol.CodeAgentUnavailable, "%v", harness.ErrGone)
-	}
-	if err := proc.reply(p.rpcID, p.result(d)); err != nil {
-		s.Publish(protocol.InteractionResolved(s.ThreadID, requestID, nil))
-		return protocol.Errorf(protocol.CodeAgentUnavailable, "cannot answer dsh: %v", err)
-	}
-	s.Publish(protocol.InteractionResolved(s.ThreadID, requestID, &d))
-	if running {
-		s.SetState(protocol.StateRunning)
-	}
-	if d.Type == protocol.DecisionDeny && d.Interrupt {
+	err := s.Answer(requestID, d, func(proc *process, p *pending) error {
+		if err := proc.reply(p.rpcID, p.result(d)); err != nil {
+			return protocol.Errorf(protocol.CodeAgentUnavailable, "cannot answer dsh: %v", err)
+		}
+		return nil
+	})
+	if err == nil && d.Type == protocol.DecisionDeny && d.Interrupt {
 		return s.Interrupt(ctx)
 	}
-	return nil
+	return err
 }
 
 // cancelPending ends every unanswered dialog, which is what a finished turn,
 // an interrupt or a dead process does to them.
 func (s *session) cancelPending(proc *process) {
-	s.Mu.Lock()
-	waiting := s.pending
-	s.pending = map[string]*pending{}
-	s.Mu.Unlock()
-	for id, p := range waiting {
-		if proc != nil {
-			result := map[string]any{"cancelled": true}
-			if p.kind == "approval" {
-				result = map[string]any{"outcome": "cancelled"}
-			}
-			_ = proc.reply(p.rpcID, result)
+	s.CancelPending(proc, func(proc *process, _ string, p *pending) {
+		result := map[string]any{"cancelled": true}
+		if p.kind == "approval" {
+			result = map[string]any{"outcome": "cancelled"}
 		}
-		s.Publish(protocol.InteractionResolved(s.ThreadID, id, nil))
-	}
+		_ = proc.reply(p.rpcID, result)
+	})
 }
 
 // --- incoming ---
@@ -409,7 +369,7 @@ func (s *session) onApproval(proc *process, rpcID, raw json.RawMessage) {
 		},
 	}
 	s.Mu.Lock()
-	s.pending[requestID] = &pending{request: request, rpcID: rpcID, kind: "approval"}
+	s.Pending[requestID] = &pending{request: request, rpcID: rpcID, kind: "approval"}
 	s.Mu.Unlock()
 	s.Publish(protocol.InteractionRequested(s.ThreadID, request))
 	s.SetState(protocol.StateWaitingInput)
@@ -445,7 +405,7 @@ func (s *session) onUserQuestion(proc *process, rpcID, raw json.RawMessage) {
 	}
 	p.request = request
 	s.Mu.Lock()
-	s.pending[requestID] = p
+	s.Pending[requestID] = p
 	s.Mu.Unlock()
 	s.Publish(protocol.InteractionRequested(s.ThreadID, request))
 	s.SetState(protocol.StateWaitingInput)
@@ -453,9 +413,9 @@ func (s *session) onUserQuestion(proc *process, rpcID, raw json.RawMessage) {
 
 func (s *session) onQuestionCancelled(requestID string) {
 	s.Mu.Lock()
-	_, ok := s.pending[requestID]
+	_, ok := s.Pending[requestID]
 	if ok {
-		delete(s.pending, requestID)
+		delete(s.Pending, requestID)
 	}
 	running := !s.TurnStarted.IsZero()
 	s.Mu.Unlock()
@@ -507,17 +467,15 @@ func (s *session) onTurnStart() {
 		s.SetState(protocol.StateRunning)
 		return
 	}
+	s.Mu.Unlock()
 	// A turn nobody prompted: its events still need the same bracketing, with
 	// an empty client_message_id saying it was not the owner's.
-	s.ClaimTurn("")
-	s.echoed = false
-	s.turnStartedPublished = true
-	s.turnUsage = protocol.Usage{}
-	s.toolInputs = map[string]json.RawMessage{}
-	started := s.TurnStarted
-	s.Mu.Unlock()
-	s.Publish(protocol.TurnStarted(s.ThreadID, "", started))
-	s.SetState(protocol.StateRunning)
+	s.OpenTurn(func() {
+		s.echoed = false
+		s.turnStartedPublished = true
+		s.turnUsage = protocol.Usage{}
+		s.toolInputs = map[string]json.RawMessage{}
+	})
 }
 
 func (s *session) onTurnEnd(ev sessionEvent) {

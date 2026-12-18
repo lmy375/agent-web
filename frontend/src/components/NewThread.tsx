@@ -1,4 +1,3 @@
-import { asDisplayError, type DisplayError } from '@/i18n/core'
 import { useI18n } from '@/i18n'
 import { useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -9,6 +8,7 @@ import { DirectoryPicker } from './DirectoryPicker'
 import { Button } from './ui/button'
 import { Picker } from './ui/field'
 import { modelChoices, settingValue } from '@/lib/descriptors'
+import { useAction } from '@/lib/useAction'
 import { cn, displayGroup } from '@/lib/utils'
 
 /** Choosing an agent, its options and a directory is the whole of starting a
@@ -21,8 +21,7 @@ export function NewThread({ onClose, initialCwd }: { onClose: () => void; initia
   const [chosen, setChosen] = useState<AgentKind | null>(null)
   const [picked, setPicked] = useState<string | null>(null)
   const [overrides, setOverrides] = useState<Partial<ThreadOptions>>({})
-  const [problem, setProblem] = useState<DisplayError | null>(null)
-  const [busy, setBusy] = useState(false)
+  const { busy, problem, run } = useAction('error.createThread')
 
   // Both defaults come from what the server said, so they are derived rather
   // than copied into state on arrival.
@@ -46,8 +45,7 @@ export function NewThread({ onClose, initialCwd }: { onClose: () => void; initia
 
   async function start() {
     if (!kind) return
-    setBusy(true)
-    try {
+    await run(async () => {
       const settings = Object.fromEntries(
         groups.map((group) => [group.id, settingValue(overrides, defaults, group.id)]).filter(([, value]) => value),
       )
@@ -57,11 +55,7 @@ export function NewThread({ onClose, initialCwd }: { onClose: () => void; initia
       })
       onClose()
       navigate(`/t/${encodeURIComponent(thread.thread_id)}`)
-    } catch (error) {
-      setProblem(asDisplayError(error, 'error.createThread'))
-    } finally {
-      setBusy(false)
-    }
+    })
   }
 
   return (

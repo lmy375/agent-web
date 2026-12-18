@@ -39,6 +39,33 @@ func (c *RuntimeCache) Get(key string, ctx context.Context, probe func(context.C
 	return c.info
 }
 
+// Cached probes cfg when the cache misses, keyed by the model configuration
+// the probe depends on.
+func (c *RuntimeCache) Cached(ctx context.Context, cfg protocol.ModelConfig, probe func(context.Context, protocol.ModelConfig) protocol.AgentRuntimeInfo) protocol.AgentRuntimeInfo {
+	return c.Get(cfg.Fingerprint(), ctx, func(ctx context.Context) protocol.AgentRuntimeInfo { return probe(ctx, cfg) })
+}
+
+// Info is the empty probe answer every backend starts from: every list is
+// allocated so JSON carries [] instead of null, with the caller's defaults.
+func Info(defaultCwd string, defaults protocol.ThreadOptions, groups []protocol.OptionGroup) protocol.AgentRuntimeInfo {
+	if defaults.Settings == nil {
+		defaults.Settings = map[string]string{}
+	}
+	return protocol.AgentRuntimeInfo{
+		DefaultCwd: defaultCwd,
+		Defaults:   defaults,
+		Models:     []protocol.ModelOption{},
+		Groups:     append([]protocol.OptionGroup{}, groups...),
+		Commands:   []protocol.SlashCommandInfo{},
+	}
+}
+
+// Unavailable marks a probe answer with the reason it could not run.
+func Unavailable(info protocol.AgentRuntimeInfo, reason string) protocol.AgentRuntimeInfo {
+	info.UnavailableReason = protocol.Ptr(reason)
+	return info
+}
+
 // OnPath reports whether bin can be found on PATH.
 func OnPath(bin string) bool {
 	_, err := exec.LookPath(bin)

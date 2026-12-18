@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -226,7 +225,7 @@ func (a *Authenticator) RecordFailure(ip string) {
 	defer t.mu.Unlock()
 	t.recordLocked(ip, maxPerIP)
 	t.recordLocked(globalKey, maxGlobal)
-	t.evictLocked()
+	t.evictLocked(time.Now())
 }
 
 func (a *Authenticator) ResetFailures(ip string) {
@@ -251,25 +250,22 @@ func (t *throttle) recordLocked(key string, limit int) {
 	}
 }
 
-// evictLocked bounds memory against an attacker cycling through addresses.
-func (t *throttle) evictLocked() {
-	if len(t.buckets) <= maxBuckets {
-		return
-	}
-	now := time.Now()
+// evictLocked bounds memory against an attacker cycling through addresses:
+// expired windows go first, then the oldest remaining keys until the cap holds.
+func (t *throttle) evictLocked(now time.Time) {
 	for key, b := range t.buckets {
 		if b.lockedUntil.Before(now) && now.Sub(b.firstAt) > throttleWindow {
 			delete(t.buckets, key)
 		}
 	}
-	if overflow := len(t.buckets) - maxBuckets; overflow > 0 {
-		keys := make([]string, 0, len(t.buckets))
-		for key := range t.buckets {
-			keys = append(keys, key)
+	for len(t.buckets) > maxBuckets {
+		var oldest string
+		var oldestAt time.Time
+		for key, b := range t.buckets {
+			if oldest == "" || b.firstAt.Before(oldestAt) {
+				oldest, oldestAt = key, b.firstAt
+			}
 		}
-		sort.Slice(keys, func(i, j int) bool { return t.buckets[keys[i]].firstAt.Before(t.buckets[keys[j]].firstAt) })
-		for _, key := range keys[:overflow] {
-			delete(t.buckets, key)
-		}
+		delete(t.buckets, oldest)
 	}
 }

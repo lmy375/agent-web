@@ -149,6 +149,30 @@ func readJSON(r *http.Request, into any) error {
 	return nil
 }
 
+// decodeJSON reads the request body, answering the client itself on failure.
+func decodeJSON[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
+	var body T
+	if err := readJSON(r, &body); err != nil {
+		protocol.WriteError(w, err)
+		return body, false
+	}
+	return body, true
+}
+
+// writeResult answers the client: errors go through protocol.WriteError, a
+// zero body is a bare status, and anything else is encoded as JSON.
+func writeResult(w http.ResponseWriter, status int, body any, err error) {
+	if err != nil {
+		protocol.WriteError(w, err)
+		return
+	}
+	if body == nil {
+		w.WriteHeader(status)
+		return
+	}
+	writeJSON(w, status, body)
+}
+
 func intParam(r *http.Request, name string, fallback, min, max int) int {
 	value, err := strconv.Atoi(r.URL.Query().Get(name))
 	if err != nil {
@@ -169,6 +193,10 @@ func clamp(value, min, max int) int {
 
 // --- auth ---
 
+type loginRequest struct {
+	Password string `json:"password"`
+}
+
 type authStatusResponse struct {
 	PasswordRequired bool `json:"password_required"`
 	SignedIn         bool `json:"signed_in"`
@@ -179,11 +207,8 @@ func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Password string `json:"password"`
-	}
-	if err := readJSON(r, &body); err != nil {
-		protocol.WriteError(w, err)
+	body, ok := decodeJSON[loginRequest](w, r)
+	if !ok {
 		return
 	}
 	if !s.auth.Enabled {
@@ -225,43 +250,29 @@ func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) getSettings(w http.ResponseWriter, _ *http.Request) {
 	settings, err := s.svc.Settings()
-	if err != nil {
-		protocol.WriteError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, settings)
+	writeResult(w, http.StatusOK, settings, err)
 }
 
 // putSettings replaces the whole settings resource, so the client always sends
 // both fields and a partial body is a mistake rather than a merge.
 func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
-	var settings protocol.WorkspaceSettings
-	if err := readJSON(r, &settings); err != nil {
-		protocol.WriteError(w, err)
+	settings, ok := decodeJSON[protocol.WorkspaceSettings](w, r)
+	if !ok {
 		return
 	}
 	saved, err := s.svc.SaveSettings(settings)
-	if err != nil {
-		protocol.WriteError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, saved)
+	writeResult(w, http.StatusOK, saved, err)
 }
 
 // fetchModels asks the endpoint whose URL and key are in the body for its
 // model list, so the settings page can offer it before anything is saved.
 func (s *Server) fetchModels(w http.ResponseWriter, r *http.Request) {
-	var cfg protocol.ModelConfig
-	if err := readJSON(r, &cfg); err != nil {
-		protocol.WriteError(w, err)
+	cfg, ok := decodeJSON[protocol.ModelConfig](w, r)
+	if !ok {
 		return
 	}
 	models, err := s.svc.FetchModels(r.Context(), cfg)
-	if err != nil {
-		protocol.WriteError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, models)
+	writeResult(w, http.StatusOK, models, err)
 }
 
 func (s *Server) listAgents(w http.ResponseWriter, r *http.Request) {
@@ -296,79 +307,48 @@ func (s *Server) listDirs(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) listThreads(w http.ResponseWriter, r *http.Request) {
 	list, err := s.svc.ListThreads(r.URL.Query().Get("cursor"), intParam(r, "limit", 50, 1, 200))
-	if err != nil {
-		protocol.WriteError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, list)
+	writeResult(w, http.StatusOK, list, err)
 }
 
 func (s *Server) createThread(w http.ResponseWriter, r *http.Request) {
-	var body protocol.CreateThreadRequest
-	if err := readJSON(r, &body); err != nil {
-		protocol.WriteError(w, err)
+	body, ok := decodeJSON[protocol.CreateThreadRequest](w, r)
+	if !ok {
 		return
 	}
 	summary, err := s.svc.CreateThread(r.Context(), body)
-	if err != nil {
-		protocol.WriteError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, summary)
+	writeResult(w, http.StatusCreated, summary, err)
 }
 
 func (s *Server) getThread(w http.ResponseWriter, r *http.Request) {
 	detail, err := s.svc.GetThread(r.PathValue("id"))
-	if err != nil {
-		protocol.WriteError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, detail)
+	writeResult(w, http.StatusOK, detail, err)
 }
 
 func (s *Server) updateThread(w http.ResponseWriter, r *http.Request) {
-	var body protocol.UpdateThreadRequest
-	if err := readJSON(r, &body); err != nil {
-		protocol.WriteError(w, err)
+	body, ok := decodeJSON[protocol.UpdateThreadRequest](w, r)
+	if !ok {
 		return
 	}
 	summary, err := s.svc.UpdateThread(r.PathValue("id"), body)
-	if err != nil {
-		protocol.WriteError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, summary)
+	writeResult(w, http.StatusOK, summary, err)
 }
 
 func (s *Server) deleteThread(w http.ResponseWriter, r *http.Request) {
-	if err := s.svc.DeleteThread(r.Context(), r.PathValue("id")); err != nil {
-		protocol.WriteError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	writeResult(w, http.StatusNoContent, nil, s.svc.DeleteThread(r.Context(), r.PathValue("id")))
 }
 
 func (s *Server) transcript(w http.ResponseWriter, r *http.Request) {
 	page, err := s.svc.Transcript(r.Context(), r.PathValue("id"),
 		r.URL.Query().Get("before"), intParam(r, "limit", 200, 1, 1000))
-	if err != nil {
-		protocol.WriteError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, page)
+	writeResult(w, http.StatusOK, page, err)
 }
 
 func (s *Server) postInput(w http.ResponseWriter, r *http.Request) {
-	var cmd protocol.ClientCommand
-	if err := readJSON(r, &cmd); err != nil {
-		protocol.WriteError(w, err)
+	cmd, ok := decodeJSON[protocol.ClientCommand](w, r)
+	if !ok {
 		return
 	}
-	if err := s.svc.Handle(r.Context(), r.PathValue("id"), cmd); err != nil {
-		protocol.WriteError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	writeResult(w, http.StatusNoContent, nil, s.svc.Handle(r.Context(), r.PathValue("id"), cmd))
 }
 
 func (s *Server) searchFiles(w http.ResponseWriter, r *http.Request) {
@@ -378,11 +358,7 @@ func (s *Server) searchFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := s.svc.SearchFiles(r.PathValue("id"), query, intParam(r, "limit", 20, 1, 100))
-	if err != nil {
-		protocol.WriteError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, result)
+	writeResult(w, http.StatusOK, result, err)
 }
 
 // --- streams ---

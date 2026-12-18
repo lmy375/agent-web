@@ -40,41 +40,45 @@ func fileError(err error, path string) error {
 	}
 }
 
-func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) {
+func (s *Server) queryPath(w http.ResponseWriter, r *http.Request) (string, bool) {
 	path, err := s.requestPath(r.URL.Query().Get("path"))
 	if err != nil {
 		protocol.WriteError(w, err)
+		return "", false
+	}
+	return path, true
+}
+
+func (s *Server) listFiles(w http.ResponseWriter, r *http.Request) {
+	path, ok := s.queryPath(w, r)
+	if !ok {
 		return
 	}
 	listing, err := fsx.List(path)
 	if err != nil {
-		protocol.WriteError(w, fileError(err, path))
-		return
+		err = fileError(err, path)
 	}
-	writeJSON(w, http.StatusOK, listing)
+	writeResult(w, http.StatusOK, listing, err)
 }
 
 func (s *Server) readFile(w http.ResponseWriter, r *http.Request) {
-	path, err := s.requestPath(r.URL.Query().Get("path"))
-	if err != nil {
-		protocol.WriteError(w, err)
+	path, ok := s.queryPath(w, r)
+	if !ok {
 		return
 	}
 	file, err := fsx.ReadText(path)
 	if err != nil {
-		protocol.WriteError(w, fileError(err, path))
-		return
+		err = fileError(err, path)
 	}
-	writeJSON(w, http.StatusOK, file)
+	writeResult(w, http.StatusOK, file, err)
 }
 
 func (s *Server) writeFile(w http.ResponseWriter, r *http.Request) {
-	var body struct {
+	body, ok := decodeJSON[struct {
 		Path    string `json:"path"`
 		Content string `json:"content"`
-	}
-	if err := readJSON(r, &body); err != nil {
-		protocol.WriteError(w, err)
+	}](w, r)
+	if !ok {
 		return
 	}
 	path, err := s.requestPath(body.Path)
@@ -84,18 +88,16 @@ func (s *Server) writeFile(w http.ResponseWriter, r *http.Request) {
 	}
 	file, err := fsx.WriteText(path, body.Content)
 	if err != nil {
-		protocol.WriteError(w, fileError(err, path))
-		return
+		err = fileError(err, path)
 	}
-	writeJSON(w, http.StatusOK, file)
+	writeResult(w, http.StatusOK, file, err)
 }
 
 func (s *Server) createFolder(w http.ResponseWriter, r *http.Request) {
-	var body struct {
+	body, ok := decodeJSON[struct {
 		Path string `json:"path"`
-	}
-	if err := readJSON(r, &body); err != nil {
-		protocol.WriteError(w, err)
+	}](w, r)
+	if !ok {
 		return
 	}
 	path, err := s.requestPath(body.Path)
@@ -104,16 +106,15 @@ func (s *Server) createFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := fsx.Mkdir(path); err != nil {
-		protocol.WriteError(w, fileError(err, path))
+		writeResult(w, http.StatusNoContent, nil, fileError(err, path))
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	writeResult(w, http.StatusNoContent, nil, nil)
 }
 
 func (s *Server) deleteFile(w http.ResponseWriter, r *http.Request) {
-	path, err := s.requestPath(r.URL.Query().Get("path"))
-	if err != nil {
-		protocol.WriteError(w, err)
+	path, ok := s.queryPath(w, r)
+	if !ok {
 		return
 	}
 	for _, protected := range []string{string(filepath.Separator), filepath.Clean(s.cfg.RootDir), filepath.Clean(s.cfg.DataDir)} {
@@ -122,11 +123,11 @@ func (s *Server) deleteFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := fsx.Remove(path); err != nil {
-		protocol.WriteError(w, fileError(err, path))
-		return
+	var err error
+	if err = fsx.Remove(path); err != nil {
+		err = fileError(err, path)
 	}
-	w.WriteHeader(http.StatusNoContent)
+	writeResult(w, http.StatusNoContent, nil, err)
 }
 
 func (s *Server) uploadFile(w http.ResponseWriter, r *http.Request) {
@@ -181,9 +182,8 @@ func openLocalFile(w http.ResponseWriter, path string) (*os.File, os.FileInfo, b
 }
 
 func (s *Server) downloadFile(w http.ResponseWriter, r *http.Request) {
-	path, err := s.requestPath(r.URL.Query().Get("path"))
-	if err != nil {
-		protocol.WriteError(w, err)
+	path, ok := s.queryPath(w, r)
+	if !ok {
 		return
 	}
 	file, info, ok := openLocalFile(w, path)

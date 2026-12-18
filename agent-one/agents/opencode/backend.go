@@ -166,28 +166,19 @@ func (b *Backend) onServerExit(err error) {
 // --- runtime probe ---
 
 func (b *Backend) RuntimeInfo(ctx context.Context) protocol.AgentRuntimeInfo {
-	cfg := b.deps.ModelConfig()
-	return b.runtime.Get(cfg.Fingerprint(), ctx, func(ctx context.Context) protocol.AgentRuntimeInfo {
-		return b.probe(ctx, cfg)
-	})
+	return b.runtime.Cached(ctx, b.deps.ModelConfig(), b.probe)
 }
 
 func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.AgentRuntimeInfo {
-	info := protocol.AgentRuntimeInfo{
-		DefaultCwd: b.opts.DefaultCwd,
-		Defaults:   protocol.ThreadOptions{Settings: map[string]string{"agent": defaultAgent}},
-		Models:     []protocol.ModelOption{},
-		Groups:     []protocol.OptionGroup{},
-		Commands:   []protocol.SlashCommandInfo{},
-	}
+	info := harness.Info(b.opts.DefaultCwd, protocol.ThreadOptions{
+		Settings: map[string]string{"agent": defaultAgent},
+	}, nil)
 	if err := reachable(b.opts.Bin); err != nil {
-		info.UnavailableReason = protocol.Ptr(err.Error())
-		return info
+		return harness.Unavailable(info, err.Error())
 	}
 	server, err := b.ensureServer(ctx)
 	if err != nil {
-		info.UnavailableReason = protocol.Ptr(err.Error())
-		return info
+		return harness.Unavailable(info, err.Error())
 	}
 
 	if cfg.Active() {
@@ -210,8 +201,7 @@ func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.
 			Default map[string]string `json:"default"`
 		}
 		if err := server.request(ctx, "GET", "/config/providers", "", nil, &providers); err != nil {
-			info.UnavailableReason = protocol.Ptr("opencode could not list providers: " + err.Error())
-			return info
+			return harness.Unavailable(info, "opencode could not list providers: "+err.Error())
 		}
 		for _, provider := range providers.Providers {
 			for _, model := range provider.Models {
@@ -220,8 +210,7 @@ func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.
 			}
 		}
 		if len(info.Models) == 0 {
-			info.UnavailableReason = protocol.Ptr("no OpenCode provider is configured; run `opencode auth login`")
-			return info
+			return harness.Unavailable(info, "no OpenCode provider is configured; run `opencode auth login`")
 		}
 		// Provider-then-model order keeps the picker stable across restarts.
 		slices.SortFunc(info.Models, func(a, b protocol.ModelOption) int { return strings.Compare(a.ID, b.ID) })

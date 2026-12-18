@@ -2,6 +2,7 @@
 // to. Each member notes the native value it maps to: Claude is the `claude`
 // CLI's stream-json protocol, Codex is `codex app-server` JSON-RPC, OpenCode
 // is the `opencode serve` HTTP API.
+//
 package protocol
 
 // AgentKind identifies one harness. A thread id is "<kind>:<native id>", and

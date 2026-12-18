@@ -1,6 +1,9 @@
 package harness
 
 import (
+	"bufio"
+	"io"
+	"os"
 	"slices"
 
 	"github.com/lmy375/agent-web/agent-one/protocol"
@@ -12,6 +15,33 @@ import (
 type Keyed struct {
 	ID    string
 	Entry protocol.TranscriptEntry
+}
+
+// OpenTranscript opens a harness transcript file. A missing file is a thread
+// that has not spoken yet: the returned file is nil and the error is nil.
+func OpenTranscript(path, label string) (*os.File, error) {
+	file, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, protocol.Errorf(protocol.CodeInternal, "cannot read %s: %v", label, err)
+	}
+	return file, nil
+}
+
+// ScanLines feeds every line of r to visit, with scanner buffers grown up to
+// maxLine. A read failure is reported under label.
+func ScanLines(r io.Reader, label string, maxLine int, visit func(line []byte)) error {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 64<<10), maxLine)
+	for scanner.Scan() {
+		visit(scanner.Bytes())
+	}
+	if err := scanner.Err(); err != nil {
+		return protocol.Errorf(protocol.CodeInternal, "cannot read %s: %v", label, err)
+	}
+	return nil
 }
 
 // PageEntries slices a transcript back from the cursor: the entries strictly

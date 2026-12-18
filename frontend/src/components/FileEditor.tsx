@@ -1,8 +1,9 @@
-import { asDisplayError, type DisplayError } from '@/i18n/core'
+import { asDisplayError } from '@/i18n/core'
 import { useI18n } from '@/i18n'
 import { ArrowLeft, LoaderCircle } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from '@/lib/api'
+import { useAction } from '@/lib/useAction'
 import { baseName } from '@/lib/utils'
 import { ConfirmDialog } from './ConfirmDialog'
 import { InlineError } from './InlineError'
@@ -13,8 +14,7 @@ export function FileEditor({ path, onClose }: { path: string; onClose: () => voi
   const { t } = useI18n()
   const [content, setContent] = useState<string | null>(null)
   const [saved, setSaved] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [problem, setProblem] = useState<DisplayError | null>(null)
+  const { busy: saving, problem, setProblem, run } = useAction('error.file_invalid')
   const [discarding, setDiscarding] = useState(false)
   const dirty = content !== null && content !== saved
 
@@ -44,16 +44,10 @@ export function FileEditor({ path, onClose }: { path: string; onClose: () => voi
 
   async function save() {
     if (content === null || saving) return
-    setProblem(null)
-    setSaving(true)
-    try {
+    await run(async () => {
       const file = await api.files.save(path, content)
       setSaved(file.content)
-    } catch (error) {
-      setProblem(asDisplayError(error, 'error.file_invalid'))
-    } finally {
-      setSaving(false)
-    }
+    })
   }
 
   function requestClose() {
