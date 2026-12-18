@@ -5,11 +5,17 @@ import (
 	"time"
 )
 
-// EventBase carries the three fields every server event has. SSE framing is
+// EventBase carries the fields every server event has. SSE framing is
 // "event: <type>\ndata: <json>\n\n"; the stream carries increments only. A
 // client that (re)connects opens /events first, then fetches the thread detail
 // and /messages, deduplicating by id -- the other order drops whatever lands
 // in the gap, a permission prompt included.
+//
+// The core stream event names and payload shapes follow ACP's session/update
+// vocabulary. Type is the discriminator in the SSE/CLI envelope and becomes
+// sessionUpdate when the ACP bridge serializes the same event; agent-one only
+// adds fields under _meta.agent-one and uses separate extension events for
+// what ACP does not define.
 type EventBase struct {
 	Type     string    `json:"type"`
 	Ts       time.Time `json:"ts"`
@@ -156,7 +162,8 @@ func TurnFinished(threadID, clientMessageID string, s TurnSummary) TurnFinishedE
 
 // UserMessageEvent: with a client_message_id it echoes an owner prompt, with a
 // parent_tool_use_id it is a subagent prompt, with neither the harness
-// synthesized it.
+// synthesized it. It is an agent-one extension event; ACP carries its blocks as
+// user_message_chunk updates.
 type UserMessageEvent struct {
 	EventBase
 	MessageID       string      `json:"message_id"`
@@ -172,7 +179,8 @@ func (UserMessageEvent) transcriptEntry() {}
 // in it is the block_index the deltas used and the client can replace its
 // assembly one position at a time. A harness that reveals a message block by
 // block -- the claude CLI writes a line per block -- sends the array again,
-// grown, rather than sending the new block on its own.
+// grown, rather than sending the new block on its own. It is an agent-one
+// extension event; ACP carries its content as chunks and tool_call updates.
 type AssistantMessageEvent struct {
 	EventBase
 	MessageID       string         `json:"message_id"`
@@ -182,69 +190,241 @@ type AssistantMessageEvent struct {
 
 func (AssistantMessageEvent) transcriptEntry() {}
 
-type TextDeltaEvent struct {
+// UpdateContent is the ACP ContentBlock shape used by streamed chunks.
+type UpdateContent struct {
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	Data     string `json:"data,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
+}
+
+// ToolCallContent is one entry of an ACP tool call's content collection.
+type ToolCallContent struct {
+	Type       string         `json:"type"`
+	Content    *UpdateContent `json:"content,omitempty"`
+	Path       string         `json:"path,omitempty"`
+	OldText    *string        `json:"oldText,omitempty"`
+	NewText    string         `json:"newText,omitempty"`
+	TerminalID string         `json:"terminalId,omitempty"`
+}
+
+type ToolCallStatus string
+
+const (
+	ToolCallPending    ToolCallStatus = "pending"
+	ToolCallInProgress ToolCallStatus = "in_progress"
+	ToolCallCompleted  ToolCallStatus = "completed"
+	ToolCallFailed     ToolCallStatus = "failed"
+)
+
+// AgentMessageChunkEvent is one text chunk of an assistant message. The
+// message id and block position ACP omits travel in _meta.agent-one.
+type AgentMessageChunkEvent struct {
 	EventBase
-	MessageID       string  `json:"message_id"`
-	BlockIndex      int     `json:"block_index"`
-	Text            string  `json:"text"`
-	ParentToolUseID *string `json:"parent_tool_use_id"`
+	Content UpdateContent `json:"content"`
+	Meta    *Meta         `json:"_meta,omitempty"`
 }
 
-func TextDelta(threadID, messageID string, index int, text string, parent *string) TextDeltaEvent {
-	return TextDeltaEvent{newBase("text_delta", threadID), messageID, index, text, parent}
+func (e AgentMessageChunkEvent) Text() string { return e.Content.Text }
+
+func AgentMessageChunk(threadID, messageID string, index int, text string, parent *string) AgentMessageChunkEvent {
+	return AgentMessageChunkEvent{
+		EventBase: newBase("agent_message_chunk", threadID),
+		Content:   UpdateContent{Type: "text", Text: text},
+		Meta: agentOneMeta(AgentOneMeta{
+			MessageID:       messageID,
+			BlockIndex:      &index,
+			ParentToolUseID: parent,
+		}),
+	}
 }
 
-type ThinkingDeltaEvent struct {
+// AgentThoughtChunkEvent is one reasoning chunk, in ACP's agent_thought_chunk
+// shape.
+type AgentThoughtChunkEvent struct {
 	EventBase
-	MessageID       string  `json:"message_id"`
-	BlockIndex      int     `json:"block_index"`
-	Text            string  `json:"text"`
-	ParentToolUseID *string `json:"parent_tool_use_id"`
+	Content UpdateContent `json:"content"`
+	Meta    *Meta         `json:"_meta,omitempty"`
 }
 
-func ThinkingDelta(threadID, messageID string, index int, text string, parent *string) ThinkingDeltaEvent {
-	return ThinkingDeltaEvent{newBase("thinking_delta", threadID), messageID, index, text, parent}
+func (e AgentThoughtChunkEvent) Text() string { return e.Content.Text }
+
+func AgentThoughtChunk(threadID, messageID string, index int, text string, parent *string) AgentThoughtChunkEvent {
+	return AgentThoughtChunkEvent{
+		EventBase: newBase("agent_thought_chunk", threadID),
+		Content:   UpdateContent{Type: "text", Text: text},
+		Meta: agentOneMeta(AgentOneMeta{
+			MessageID:       messageID,
+			BlockIndex:      &index,
+			ParentToolUseID: parent,
+		}),
+	}
 }
 
-type ToolUseStartEvent struct {
+// UserMessageChunkEvent echoes one block of a user prompt in ACP's
+// user_message_chunk shape; the message id and client id live in _meta.
+type UserMessageChunkEvent struct {
 	EventBase
-	MessageID       string   `json:"message_id"`
-	BlockIndex      int      `json:"block_index"`
-	ToolUseID       string   `json:"tool_use_id"`
-	Name            string   `json:"name"`
-	ToolKind        ToolKind `json:"tool_kind"`
-	ParentToolUseID *string  `json:"parent_tool_use_id"`
+	Content UpdateContent `json:"content"`
+	Meta    *Meta         `json:"_meta,omitempty"`
 }
 
-// ToolInputDeltaEvent is Claude's input_json_delta; Codex and OpenCode deliver
-// the whole input at once and never emit it.
-type ToolInputDeltaEvent struct {
+func UserMessageChunks(threadID, messageID string, blocks []UserBlock, clientMessageID, parent *string) []UserMessageChunkEvent {
+	out := make([]UserMessageChunkEvent, 0, len(blocks))
+	for i, block := range blocks {
+		var content UpdateContent
+		switch b := block.(type) {
+		case TextBlock:
+			content = UpdateContent{Type: "text", Text: b.Text}
+		case ImageBlock:
+			content = UpdateContent{Type: "image", Data: b.DataBase64, MimeType: b.MediaType}
+		default:
+			continue
+		}
+		index := i
+		out = append(out, UserMessageChunkEvent{
+			EventBase: newBase("user_message_chunk", threadID),
+			Content:   content,
+			Meta: agentOneMeta(AgentOneMeta{
+				MessageID:       messageID,
+				BlockIndex:      &index,
+				ParentToolUseID: parent,
+				ClientMessageID: clientMessageID,
+			}),
+		})
+	}
+	return out
+}
+
+// ToolCallPayload is the ACP tool_call / tool_call_update payload.
+type ToolCallPayload struct {
+	ToolCallID string            `json:"toolCallId"`
+	Title      string            `json:"title"`
+	Kind       string            `json:"kind,omitempty"`
+	Status     ToolCallStatus    `json:"status,omitempty"`
+	Content    []ToolCallContent `json:"content,omitempty"`
+	RawInput   json.RawMessage   `json:"rawInput,omitempty"`
+	RawOutput  json.RawMessage   `json:"rawOutput,omitempty"`
+	Meta       *Meta             `json:"_meta,omitempty"`
+}
+
+type ToolCallUpdatePayload struct {
+	ToolCallID string            `json:"toolCallId"`
+	Title      *string           `json:"title,omitempty"`
+	Kind       string            `json:"kind,omitempty"`
+	Status     ToolCallStatus    `json:"status,omitempty"`
+	Content    []ToolCallContent `json:"content,omitempty"`
+	RawInput   json.RawMessage   `json:"rawInput,omitempty"`
+	RawOutput  json.RawMessage   `json:"rawOutput,omitempty"`
+	Meta       *Meta             `json:"_meta,omitempty"`
+}
+
+// ToolCallEvent opens a tool call card.
+type ToolCallEvent struct {
 	EventBase
-	ToolUseID   string `json:"tool_use_id"`
-	PartialJSON string `json:"partial_json"`
+	ToolCallPayload
 }
 
-type ToolUseEndEvent struct {
+func ToolCall(threadID, messageID string, index int, toolCallID, title string, kind ToolKind, parent *string) ToolCallEvent {
+	return ToolCallEvent{
+		EventBase: newBase("tool_call", threadID),
+		ToolCallPayload: ToolCallPayload{
+			ToolCallID: toolCallID,
+			Title:      title,
+			Kind:       ACPToolKind(kind),
+			Status:     ToolCallPending,
+			Meta: agentOneMeta(AgentOneMeta{
+				MessageID:       messageID,
+				BlockIndex:      &index,
+				ParentToolUseID: parent,
+				ToolKind:        kind,
+			}),
+		},
+	}
+}
+
+// ToolCallUpdateEvent carries an incremental update: partial argument JSON and
+// streamed output use the agent-one _meta fields, while ACP clients see the
+// standard update. Codex and OpenCode deliver the whole input at once and
+// never emit a partial-argument update.
+type ToolCallUpdateEvent struct {
 	EventBase
-	ToolUseID string          `json:"tool_use_id"`
-	Input     json.RawMessage `json:"input"`
+	ToolCallUpdatePayload
 }
 
-// ToolOutputDeltaEvent is Codex's commandExecution/outputDelta; Claude has none.
-type ToolOutputDeltaEvent struct {
-	EventBase
-	ToolUseID string `json:"tool_use_id"`
-	Text      string `json:"text"`
+func ToolCallInputDelta(threadID, toolCallID, partialJSON string) ToolCallUpdateEvent {
+	return ToolCallUpdateEvent{
+		EventBase: newBase("tool_call_update", threadID),
+		ToolCallUpdatePayload: ToolCallUpdatePayload{
+			ToolCallID: toolCallID,
+			Meta:       agentOneMeta(AgentOneMeta{PartialJSONDelta: partialJSON}),
+		},
+	}
 }
 
+func ToolCallInput(threadID, toolCallID string, input json.RawMessage) ToolCallUpdateEvent {
+	return ToolCallUpdateEvent{
+		EventBase: newBase("tool_call_update", threadID),
+		ToolCallUpdatePayload: ToolCallUpdatePayload{
+			ToolCallID: toolCallID,
+			RawInput:   input,
+		},
+	}
+}
+
+func ToolCallOutputDelta(threadID, toolCallID, text string) ToolCallUpdateEvent {
+	return ToolCallUpdateEvent{
+		EventBase: newBase("tool_call_update", threadID),
+		ToolCallUpdatePayload: ToolCallUpdatePayload{
+			ToolCallID: toolCallID,
+			Meta:       agentOneMeta(AgentOneMeta{OutputDelta: text}),
+		},
+	}
+}
+
+// ToolResultEvent settles a tool call in ACP's tool_call_update shape. It is
+// also the transcript entry persisted for a finished tool call.
 type ToolResultEvent struct {
 	EventBase
-	ToolUseID string         `json:"tool_use_id"`
-	Content   []ContentBlock `json:"content"`
-	IsError   bool           `json:"is_error"`
+	ToolCallUpdatePayload
 }
 
 func (ToolResultEvent) transcriptEntry() {}
+
+func ToolCallResult(threadID, toolCallID string, content []ContentBlock, isError bool) ToolResultEvent {
+	status := ToolCallCompleted
+	if isError {
+		status = ToolCallFailed
+	}
+	return ToolResultEvent{
+		EventBase: newBase("tool_call_update", threadID),
+		ToolCallUpdatePayload: ToolCallUpdatePayload{
+			ToolCallID: toolCallID,
+			Status:     status,
+			Content:    toolCallContents(content),
+		},
+	}
+}
+
+func toolCallContents(blocks []ContentBlock) []ToolCallContent {
+	out := make([]ToolCallContent, 0, len(blocks))
+	for _, block := range blocks {
+		var content UpdateContent
+		switch b := block.(type) {
+		case TextBlock:
+			content = UpdateContent{Type: "text", Text: b.Text}
+		case ThinkingBlock:
+			content = UpdateContent{Type: "text", Text: b.Text}
+		case ImageBlock:
+			content = UpdateContent{Type: "image", Data: b.DataBase64, MimeType: b.MediaType}
+		default:
+			continue
+		}
+		converted := content
+		out = append(out, ToolCallContent{Type: "content", Content: &converted})
+	}
+	return out
+}
 
 type InteractionRequestEvent struct {
 	EventBase
@@ -322,26 +502,6 @@ func UserMessage(threadID, messageID string, blocks []UserBlock, clientMessageID
 
 func AssistantMessage(threadID, messageID string, blocks []ContentBlock, parent *string) AssistantMessageEvent {
 	return AssistantMessageEvent{newBase("assistant_message", threadID), messageID, blocks, parent}
-}
-
-func ToolUseStart(threadID, messageID string, index int, toolUseID, name string, kind ToolKind, parent *string) ToolUseStartEvent {
-	return ToolUseStartEvent{newBase("tool_use_start", threadID), messageID, index, toolUseID, name, kind, parent}
-}
-
-func ToolInputDelta(threadID, toolUseID, partialJSON string) ToolInputDeltaEvent {
-	return ToolInputDeltaEvent{newBase("tool_input_delta", threadID), toolUseID, partialJSON}
-}
-
-func ToolUseEnd(threadID, toolUseID string, input json.RawMessage) ToolUseEndEvent {
-	return ToolUseEndEvent{newBase("tool_use_end", threadID), toolUseID, input}
-}
-
-func ToolOutputDelta(threadID, toolUseID, text string) ToolOutputDeltaEvent {
-	return ToolOutputDeltaEvent{newBase("tool_output_delta", threadID), toolUseID, text}
-}
-
-func ToolResult(threadID, toolUseID string, content []ContentBlock, isError bool) ToolResultEvent {
-	return ToolResultEvent{newBase("tool_result", threadID), toolUseID, content, isError}
 }
 
 func ContextBoundary(threadID string, reason ContextBoundaryReason, tokensBefore *int) ContextBoundaryEvent {

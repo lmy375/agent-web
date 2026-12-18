@@ -83,13 +83,13 @@ func (b *Backend) onNotification(method string, params json.RawMessage) {
 		b.onItemCompleted(threadID, t, params)
 
 	case "item/agentMessage/delta":
-		b.deps.Publish(protocol.TextDelta(threadID, ref.ItemID, 0, ref.Delta, nil))
+		b.deps.Publish(protocol.AgentMessageChunk(threadID, ref.ItemID, 0, ref.Delta, nil))
 
 	case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
-		b.deps.Publish(protocol.ThinkingDelta(threadID, ref.ItemID, 0, ref.Delta, nil))
+		b.deps.Publish(protocol.AgentThoughtChunk(threadID, ref.ItemID, 0, ref.Delta, nil))
 
 	case "item/commandExecution/outputDelta", "item/fileChange/outputDelta":
-		b.deps.Publish(protocol.ToolOutputDelta(threadID, ref.ItemID, decodeOutputDelta(params)))
+		b.deps.Publish(protocol.ToolCallOutputDelta(threadID, ref.ItemID, decodeOutputDelta(params)))
 
 	case "thread/tokenUsage/updated":
 		var payload struct {
@@ -193,9 +193,9 @@ func (b *Backend) onItemStarted(threadID string, t *thread, params json.RawMessa
 	t.tools[parsed.ID] = true
 	t.Mu.Unlock()
 	// Codex delivers the whole input up front, so the card is complete at once:
-	// start and end back to back, with no tool_input_delta in between.
-	b.deps.Publish(protocol.ToolUseStart(threadID, parsed.ID, 0, parsed.ID, parsed.toolName(), parsed.toolKind(), nil))
-	b.deps.Publish(protocol.ToolUseEnd(threadID, parsed.ID, parsed.toolInput()))
+	// start and input back to back, with no partial-argument update between.
+	b.deps.Publish(protocol.ToolCall(threadID, parsed.ID, 0, parsed.ID, parsed.toolName(), parsed.toolKind(), nil))
+	b.deps.Publish(protocol.ToolCallInput(threadID, parsed.ID, parsed.toolInput()))
 }
 
 func (b *Backend) onItemCompleted(threadID string, t *thread, params json.RawMessage) {
@@ -234,11 +234,11 @@ func (b *Backend) onItemCompleted(threadID string, t *thread, params json.RawMes
 		if !started {
 			// A tool that completed without a start (a resumed thread replaying
 			// one) still needs its card before its result.
-			b.deps.Publish(protocol.ToolUseStart(threadID, parsed.ID, 0, parsed.ID, parsed.toolName(), parsed.toolKind(), nil))
-			b.deps.Publish(protocol.ToolUseEnd(threadID, parsed.ID, parsed.toolInput()))
+			b.deps.Publish(protocol.ToolCall(threadID, parsed.ID, 0, parsed.ID, parsed.toolName(), parsed.toolKind(), nil))
+			b.deps.Publish(protocol.ToolCallInput(threadID, parsed.ID, parsed.toolInput()))
 		}
 		output, failed := parsed.toolOutput()
-		b.deps.Publish(protocol.ToolResult(threadID, parsed.ID, []protocol.ContentBlock{protocol.Text(output)}, failed))
+		b.deps.Publish(protocol.ToolCallResult(threadID, parsed.ID, []protocol.ContentBlock{protocol.Text(output)}, failed))
 	}
 }
 

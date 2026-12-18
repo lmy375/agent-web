@@ -149,21 +149,29 @@ func TestAssistantStreamAssembly(t *testing.T) {
 	s.onEvent("message_update", json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"toolcall_end","contentIndex":1,"toolCall":{"type":"toolCall","id":"call_1","name":"bash","arguments":{"command":"ls"}}}}`))
 	s.onEvent("message_end", json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Let me look."},{"type":"toolCall","id":"call_1","name":"bash","arguments":{"command":"ls"}}],"usage":{"input":1000,"output":50,"cacheRead":200,"cacheWrite":0,"totalTokens":1250,"cost":{"total":0.0125}},"stopReason":"toolUse","timestamp":5000}}`))
 
-	want := []string{"text_delta", "tool_use_start", "tool_input_delta", "tool_use_end", "assistant_message", "context_usage", "turn_usage"}
+	want := []string{"agent_message_chunk", "tool_call", "tool_call_update", "tool_call_update", "assistant_message", "context_usage", "turn_usage"}
 	if got := eventTypes(*published); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("published %v, want %v", got, want)
 	}
-	delta := find[protocol.TextDeltaEvent](t, *published)
-	if delta.MessageID != "a-5000" || delta.BlockIndex != 0 {
-		t.Fatalf("text delta is %+v", delta)
+	delta := find[protocol.AgentMessageChunkEvent](t, *published)
+	meta := delta.Meta.One()
+	if meta.MessageID != "a-5000" || meta.BlockIndex == nil || *meta.BlockIndex != 0 || delta.Content.Text != "Let me look." {
+		t.Fatalf("text chunk is %+v", delta)
 	}
-	start := find[protocol.ToolUseStartEvent](t, *published)
-	if start.MessageID != "a-5000" || start.BlockIndex != 1 || start.ToolUseID != "call_1" || start.ToolKind != protocol.ToolShell {
-		t.Fatalf("tool use start is %+v", start)
+	start := find[protocol.ToolCallEvent](t, *published)
+	startMeta := start.Meta.One()
+	if startMeta.MessageID != "a-5000" || startMeta.BlockIndex == nil || *startMeta.BlockIndex != 1 ||
+		start.ToolCallID != "call_1" || start.Title != "bash" || startMeta.ToolKind != protocol.ToolShell {
+		t.Fatalf("tool call is %+v", start)
 	}
-	end := find[protocol.ToolUseEndEvent](t, *published)
-	if end.ToolUseID != "call_1" || string(end.Input) != `{"command":"ls"}` {
-		t.Fatalf("tool use end is %+v", end)
+	var end protocol.ToolCallUpdateEvent
+	for _, e := range *published {
+		if update, ok := e.(protocol.ToolCallUpdateEvent); ok && len(update.RawInput) > 0 {
+			end = update
+		}
+	}
+	if end.ToolCallID != "call_1" || string(end.RawInput) != `{"command":"ls"}` {
+		t.Fatalf("tool input update is %+v", end)
 	}
 	message := find[protocol.AssistantMessageEvent](t, *published)
 	if message.MessageID != "a-5000" || len(message.Blocks) != 2 {
@@ -198,15 +206,17 @@ func TestToolOutputSnapshotsBecomeDeltas(t *testing.T) {
 
 	deltas := []string{}
 	for _, e := range *published {
-		if d, ok := e.(protocol.ToolOutputDeltaEvent); ok {
-			deltas = append(deltas, d.Text)
+		if d, ok := e.(protocol.ToolCallUpdateEvent); ok {
+			if delta := d.Meta.One().OutputDelta; delta != "" {
+				deltas = append(deltas, delta)
+			}
 		}
 	}
 	if strings.Join(deltas, "|") != "ab|cd|zzz" {
 		t.Fatalf("deltas are %v", deltas)
 	}
 	result := find[protocol.ToolResultEvent](t, *published)
-	if result.ToolUseID != "call_1" || result.IsError {
+	if result.ToolCallID != "call_1" || result.Status != protocol.ToolCallCompleted {
 		t.Fatalf("tool result is %+v", result)
 	}
 }

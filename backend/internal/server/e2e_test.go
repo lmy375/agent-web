@@ -85,10 +85,10 @@ func roundTrip(t *testing.T, http *harness, kind agentone.AgentKind, work string
 		case frame := <-events.frames:
 			seen[frame.kind] = true
 			switch frame.kind {
-			case "text_delta":
-				var delta agentone.TextDeltaEvent
+			case "agent_message_chunk":
+				var delta agentone.AgentMessageChunkEvent
 				decode(t, frame.data, &delta)
-				text.WriteString(delta.Text)
+				text.WriteString(delta.Content.Text)
 			case "error":
 				var failure agentone.ErrorEvent
 				decode(t, frame.data, &failure)

@@ -4,8 +4,9 @@
  * protocol: a settled transcript entry is the same shape as the event that
  * announced it, so nothing renders differently after a reload.
  */
-import type {
-  ContentBlock, ImageBlock, ServerEvent, TaskStatus, TextBlock, ToolKind, TranscriptEntry, UserBlock,
+import {
+  agentOneMeta, type ContentBlock, type ImageBlock, type ImageMediaType, type ServerEvent, type TaskStatus, type TextBlock,
+  type ToolCallContent, type ToolKind, type TranscriptEntry, type UserBlock,
 } from '@/lib/protocol'
 
 export interface ToolBlock {
@@ -14,7 +15,7 @@ export interface ToolBlock {
   name: string
   toolKind: ToolKind
   input: Record<string, unknown>
-  /** Streaming argument JSON, before `tool_use_end` settles `input`. */
+  /** Streaming argument JSON, before rawInput settles `input`. */
   partialJson?: string
   /** Streamed stdout, for a harness that sends it. */
   output?: string
@@ -86,6 +87,34 @@ function blockAt(item: Extract<Item, { kind: 'assistant' }>, index: number, make
   const created = make()
   item.blocks[index] = created
   return created
+}
+
+function toolKindFromACP(kind: string | undefined): ToolKind {
+  switch (kind) {
+    case 'read': return 'file_read'
+    case 'edit': return 'file_edit'
+    case 'execute': return 'shell'
+    case 'search': return 'search'
+    case 'fetch': return 'web'
+    default: return 'other'
+  }
+}
+
+function toolResultBlocks(contents: ToolCallContent[] | undefined): (TextBlock | ImageBlock)[] {
+  const out: (TextBlock | ImageBlock)[] = []
+  for (const item of contents ?? []) {
+    if (item.type !== 'content' || !item.content) continue
+    if (item.content.type === 'text') {
+      out.push({ type: 'text', text: item.content.text ?? '' })
+    } else if (item.content.type === 'image') {
+      out.push({
+        type: 'image',
+        media_type: (item.content.mimeType ?? 'image/png') as ImageMediaType,
+        data_base64: item.content.data ?? '',
+      })
+    }
+  }
+  return out
 }
 
 function toUiBlock(block: ContentBlock): UiBlock | null {
@@ -211,55 +240,48 @@ export function applyEvent(t: Transcript, event: ServerEvent): Transcript {
       return { ...t }
     }
 
-    case 'text_delta':
-    case 'thinking_delta': {
-      const list = listFor(t, event.parent_tool_use_id)
-      if (!list) return t
-      const item = assistantItem(list, event.message_id, true)
+    case 'agent_message_chunk':
+    case 'agent_thought_chunk': {
+      const meta = agentOneMeta(event)
+      const list = listFor(t, meta.parent_tool_use_id)
+      if (!list || event.content.type !== 'text') return t
+      const messageID = meta.message_id || 'acp'
+      const item = assistantItem(list, messageID, true)
       item.streaming = true
-      const kind = event.type === 'text_delta' ? 'text' : 'thinking'
-      const block = blockAt(item, event.block_index, () => ({ type: kind, text: '', final: false }))
-      if (block.type === kind) block.text += event.text
+      const kind = event.type === 'agent_message_chunk' ? 'text' : 'thinking'
+      const block = blockAt(item, meta.block_index ?? 0, () => ({ type: kind, text: '', final: false }))
+      if (block.type === kind) block.text += event.content.text ?? ''
       return { ...t }
     }
 
-    case 'tool_use_start': {
-      const list = listFor(t, event.parent_tool_use_id)
-      if (!list || findTool(t.items, event.tool_use_id)) return t
-      const item = assistantItem(list, event.message_id, true)
-      blockAt(item, event.block_index, () => ({
-        type: 'tool', id: event.tool_use_id, name: event.name,
-        toolKind: event.tool_kind, input: {}, partialJson: '', children: [],
+    case 'tool_call': {
+      const meta = agentOneMeta(event)
+      const list = listFor(t, meta.parent_tool_use_id)
+      if (!list || findTool(t.items, event.toolCallId)) return t
+      const item = assistantItem(list, meta.message_id || 'acp', true)
+      const index = meta.block_index ?? item.blocks.length
+      const input = event.rawInput ?? {}
+      blockAt(item, index, () => ({
+        type: 'tool', id: event.toolCallId, name: event.title,
+        toolKind: meta.tool_kind ?? toolKindFromACP(event.kind),
+        input, partialJson: event.rawInput === undefined ? '' : undefined, children: [],
       }))
       return { ...t }
     }
 
-    case 'tool_input_delta': {
-      const tool = findTool(t.items, event.tool_use_id)
+    case 'tool_call_update': {
+      const tool = findTool(t.items, event.toolCallId)
       if (!tool) return t
-      tool.partialJson = (tool.partialJson ?? '') + event.partial_json
-      return { ...t }
-    }
-
-    case 'tool_use_end': {
-      const tool = findTool(t.items, event.tool_use_id)
-      if (!tool) return t
-      tool.input = event.input
-      tool.partialJson = undefined
-      return { ...t }
-    }
-
-    case 'tool_output_delta': {
-      const tool = findTool(t.items, event.tool_use_id)
-      if (!tool) return t
-      tool.output = (tool.output ?? '') + event.text
-      return { ...t }
-    }
-
-    case 'tool_result': {
-      const tool = findTool(t.items, event.tool_use_id)
-      if (!tool) return t
-      tool.result = { content: event.content, isError: event.is_error }
+      const meta = agentOneMeta(event)
+      if (meta.partial_json_delta) tool.partialJson = (tool.partialJson ?? '') + meta.partial_json_delta
+      if (meta.output_delta) tool.output = (tool.output ?? '') + meta.output_delta
+      if (event.rawInput !== undefined) {
+        tool.input = event.rawInput
+        tool.partialJson = undefined
+      }
+      if (event.status === 'completed' || event.status === 'failed') {
+        tool.result = { content: toolResultBlocks(event.content), isError: event.status === 'failed' }
+      }
       return { ...t }
     }
 

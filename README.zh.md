@@ -266,10 +266,21 @@ cd agent-one && go build -o agent-one ./cmd/agent-one
 `_meta: {"agent-one": {"agent": "codex"}}` 中为单个会话选择类型。模型选项和 agent 设置通过
 `configOptions` 暴露。`session/new` 中的 `mcpServers` 必须为空，因为 MCP 服务器由各 harness 自行配置。
 
+SDK 事件流直接采用 ACP `session/update` 的类型名和字段结构：`agent_message_chunk`、
+`agent_thought_chunk`、`user_message_chunk`、`tool_call` 和 `tool_call_update`。消息编号、
+块位置、详细工具分类以及增量参数与输出增量放在 `_meta["agent-one"]` 中，ACP 允许每个更新对象
+携带 `_meta`。ACP 没有对应变体的事件（`turn_started`、`turn_usage`、`turn_finished`、
+`context_usage`、`context_boundary`、`background_tasks`、`background_task_finished`、
+`notice`、`error`、`interaction_request`、`interaction_resolved`、`thread_updated` 以及落定的
+`user_message`、`assistant_message` 快照）通过 `_agent-one/event` 通知发送，参数为
+`{sessionId, event}`。`initialize` 在 `agentCapabilities._meta["agent-one"]` 中声明这组扩展；
+不认识以下划线开头方法的 ACP 客户端会忽略该通知。网页服务器和命令行工具通过 SSE 与 JSON 行
+消费同一套 SDK 事件，ACP 桥接只调整外层封装，无需转换更新字段。
+
 ## 工作原理
 
 - [agent-one/protocol](agent-one/protocol)——共享词汇表。
-  有闭合枚举，每个成员都有注释说明它对应的原生值；22 种服务端事件；5 种客户端命令；3 种交互类型。
+  有闭合枚举，每个成员都有注释说明它对应的原生值；20 种服务端事件；5 种客户端命令；3 种交互类型。
 - [agent-one/chat](agent-one/chat)——`Service` 按类型分发，是所有类型无关策略的唯一所在。
   `Registry` 是 SQLite 数据库，保存这个界面创建过的线程（因此线程列表从不显示别人在终端里启动的会话），
   以及一行工作区设置；`ThreadRecord` 既是数据行也是映射后的模型，数据库结构每次启动都会迁移。

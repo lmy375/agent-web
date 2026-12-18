@@ -83,9 +83,22 @@ func (s *session) loop() {
 	}
 }
 
+func isSessionUpdateEvent(event agentone.ServerEvent) bool {
+	switch event.(type) {
+	case agentone.AgentMessageChunkEvent, agentone.AgentThoughtChunkEvent,
+		agentone.UserMessageChunkEvent, agentone.ToolCallEvent,
+		agentone.ToolCallUpdateEvent, agentone.ToolResultEvent:
+		return true
+	}
+	return false
+}
+
 func (s *session) handleEvent(event agentone.ServerEvent) {
 	if event == nil {
 		return
+	}
+	if !isSessionUpdateEvent(event) {
+		s.bridge.notifyExtension(s.threadID, event)
 	}
 	if updated, ok := event.(agentone.ThreadUpdatedEvent); ok {
 		s.handleThreadUpdated(updated)
@@ -98,92 +111,32 @@ func (s *session) handleEvent(event agentone.ServerEvent) {
 		return
 	}
 	switch e := event.(type) {
-	case agentone.TextDeltaEvent:
-		current.deltasByMessage[e.MessageID] = true
-		s.bridge.notify(s.threadID, agentMessageChunkUpdate{
-			SessionUpdate: "agent_message_chunk",
-			Content:       contentBlock{Type: "text", Text: e.Text},
-		})
-	case agentone.ThinkingDeltaEvent:
-		current.deltasByMessage[e.MessageID] = true
-		s.bridge.notify(s.threadID, agentThoughtChunkUpdate{
-			SessionUpdate: "agent_thought_chunk",
-			Content:       contentBlock{Type: "text", Text: e.Text},
-		})
+	case agentone.AgentMessageChunkEvent:
+		if id := e.Meta.One().MessageID; id != "" {
+			current.deltasByMessage[id] = true
+		}
+		s.bridge.notifyEvent(s.threadID, e)
+	case agentone.AgentThoughtChunkEvent:
+		if id := e.Meta.One().MessageID; id != "" {
+			current.deltasByMessage[id] = true
+		}
+		s.bridge.notifyEvent(s.threadID, e)
+	case agentone.UserMessageChunkEvent:
+		s.bridge.notifyEvent(s.threadID, e)
+	case agentone.UserMessageEvent:
+		s.emitUserMessage(e)
 	case agentone.AssistantMessageEvent:
 		if current.deltasByMessage[e.MessageID] {
 			return
 		}
-		for _, block := range e.Blocks {
-			switch b := block.(type) {
-			case agentone.TextBlock:
-				if b.Text != "" {
-					s.bridge.notify(s.threadID, agentMessageChunkUpdate{
-						SessionUpdate: "agent_message_chunk",
-						Content:       contentBlock{Type: "text", Text: b.Text},
-					})
-				}
-			case agentone.ThinkingBlock:
-				if b.Text != "" {
-					s.bridge.notify(s.threadID, agentThoughtChunkUpdate{
-						SessionUpdate: "agent_thought_chunk",
-						Content:       contentBlock{Type: "text", Text: b.Text},
-					})
-				}
-			case agentone.ToolUseBlock:
-				if !current.tools[b.ID] {
-					current.tools[b.ID] = true
-					s.bridge.notify(s.threadID, toolCallNotification{
-						SessionUpdate: "tool_call",
-						ToolCallID:    b.ID,
-						Title:         b.Name,
-						Kind:          mapToolKind(b.ToolKind),
-						Status:        "completed",
-						RawInput:      rawJSONObject(b.Input),
-					})
-				}
-			}
-		}
-	case agentone.ToolUseStartEvent:
-		current.tools[e.ToolUseID] = true
-		s.bridge.notify(s.threadID, toolCallNotification{
-			SessionUpdate: "tool_call",
-			ToolCallID:    e.ToolUseID,
-			Title:         e.Name,
-			Kind:          mapToolKind(e.ToolKind),
-			Status:        "pending",
-		})
-	case agentone.ToolUseEndEvent:
-		s.bridge.notify(s.threadID, toolCallUpdateNotification{
-			SessionUpdate: "tool_call_update",
-			ToolCallID:    e.ToolUseID,
-			RawInput:      rawJSONObject(e.Input),
-		})
-	case agentone.ToolOutputDeltaEvent:
-		builder := current.outputs[e.ToolUseID]
-		if builder == nil {
-			builder = &strings.Builder{}
-			current.outputs[e.ToolUseID] = builder
-		}
-		builder.WriteString(e.Text)
-		text := builder.String()
-		block := contentBlock{Type: "text", Text: text}
-		s.bridge.notify(s.threadID, toolCallUpdateNotification{
-			SessionUpdate: "tool_call_update",
-			ToolCallID:    e.ToolUseID,
-			Content:       []toolCallContent{{Type: "content", Content: &block}},
-		})
+		s.expandAssistantMessage(current, e)
+	case agentone.ToolCallEvent:
+		current.tools[e.ToolCallID] = true
+		s.bridge.notifyEvent(s.threadID, e)
+	case agentone.ToolCallUpdateEvent:
+		s.handleToolCallUpdate(current, e)
 	case agentone.ToolResultEvent:
-		status := "completed"
-		if e.IsError {
-			status = "failed"
-		}
-		s.bridge.notify(s.threadID, toolCallUpdateNotification{
-			SessionUpdate: "tool_call_update",
-			ToolCallID:    e.ToolUseID,
-			Status:        status,
-			Content:       toolCallContents(e.Content),
-		})
+		s.bridge.notifyEvent(s.threadID, e)
 	case agentone.InteractionRequestEvent:
 		go s.answerInteraction(current, e.Request)
 	case agentone.ErrorEvent:
@@ -212,6 +165,56 @@ func (s *session) handleEvent(event agentone.ServerEvent) {
 			current.finish("", errors.New(message))
 		}
 	}
+}
+
+func (s *session) emitUserMessage(e agentone.UserMessageEvent) {
+	for _, chunk := range agentone.UserMessageChunks(s.threadID, e.MessageID, e.Blocks, e.ClientMessageID, e.ParentToolUseID) {
+		s.bridge.notifyEvent(s.threadID, chunk)
+	}
+}
+
+func (s *session) expandAssistantMessage(current *turn, e agentone.AssistantMessageEvent) {
+	s.expandAssistantBlocks(e.MessageID, e.Blocks, e.ParentToolUseID, current.tools)
+}
+
+func (s *session) expandAssistantBlocks(messageID string, blocks []agentone.ContentBlock, parent *string, tools map[string]bool) {
+	for index, block := range blocks {
+		switch b := block.(type) {
+		case agentone.TextBlock:
+			if b.Text != "" {
+				s.bridge.notifyEvent(s.threadID, agentone.AgentMessageChunk(s.threadID, messageID, index, b.Text, parent))
+			}
+		case agentone.ThinkingBlock:
+			if b.Text != "" {
+				s.bridge.notifyEvent(s.threadID, agentone.AgentThoughtChunk(s.threadID, messageID, index, b.Text, parent))
+			}
+		case agentone.ToolUseBlock:
+			if tools != nil {
+				if tools[b.ID] {
+					continue
+				}
+				tools[b.ID] = true
+			}
+			call := agentone.ToolCall(s.threadID, messageID, index, b.ID, b.Name, b.ToolKind, parent)
+			call.Status = agentone.ToolCallCompleted
+			call.RawInput = rawJSONObject(b.Input)
+			s.bridge.notifyEvent(s.threadID, call)
+		}
+	}
+}
+
+func (s *session) handleToolCallUpdate(current *turn, e agentone.ToolCallUpdateEvent) {
+	if delta := e.Meta.One().OutputDelta; delta != "" {
+		builder := current.outputs[e.ToolCallID]
+		if builder == nil {
+			builder = &strings.Builder{}
+			current.outputs[e.ToolCallID] = builder
+		}
+		builder.WriteString(delta)
+		block := agentone.UpdateContent{Type: "text", Text: builder.String()}
+		e.Content = []agentone.ToolCallContent{{Type: "content", Content: &block}}
+	}
+	s.bridge.notifyEvent(s.threadID, e)
 }
 
 func (s *session) handleThreadUpdated(updated agentone.ThreadUpdatedEvent) {

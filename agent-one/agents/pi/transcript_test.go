@@ -46,7 +46,7 @@ func TestTranscriptFollowsTheLiveBranch(t *testing.T) {
 				}
 			}
 		case protocol.ToolResultEvent:
-			ids = append(ids, e.ToolUseID)
+			ids = append(ids, e.ToolCallID)
 		case protocol.ContextBoundaryEvent:
 			if e.TokensBefore == nil || *e.TokensBefore != 180000 {
 				t.Fatalf("compaction boundary is %+v", e)

@@ -22,7 +22,13 @@ type (
 	NoBackgroundTasks = chat.NoBackgroundTasks
 )
 
-const GlobalStream = chat.GlobalStream
+const (
+	GlobalStream       = chat.GlobalStream
+	ToolCallPending    = protocol.ToolCallPending
+	ToolCallInProgress = protocol.ToolCallInProgress
+	ToolCallCompleted  = protocol.ToolCallCompleted
+	ToolCallFailed     = protocol.ToolCallFailed
+)
 
 var (
 	NewHub          = chat.NewHub
@@ -66,11 +72,14 @@ func TurnUsage(threadID, clientMessageID string, u Usage) TurnUsageEvent {
 func TurnFinished(threadID, clientMessageID string, s TurnSummary) TurnFinishedEvent {
 	return protocol.TurnFinished(threadID, clientMessageID, s)
 }
-func TextDelta(threadID, messageID string, index int, text string, parent *string) TextDeltaEvent {
-	return protocol.TextDelta(threadID, messageID, index, text, parent)
+func AgentMessageChunk(threadID, messageID string, index int, text string, parent *string) AgentMessageChunkEvent {
+	return protocol.AgentMessageChunk(threadID, messageID, index, text, parent)
 }
-func ThinkingDelta(threadID, messageID string, index int, text string, parent *string) ThinkingDeltaEvent {
-	return protocol.ThinkingDelta(threadID, messageID, index, text, parent)
+func AgentThoughtChunk(threadID, messageID string, index int, text string, parent *string) AgentThoughtChunkEvent {
+	return protocol.AgentThoughtChunk(threadID, messageID, index, text, parent)
+}
+func UserMessageChunks(threadID, messageID string, blocks []UserBlock, clientMessageID, parent *string) []UserMessageChunkEvent {
+	return protocol.UserMessageChunks(threadID, messageID, blocks, clientMessageID, parent)
 }
 func InteractionRequested(threadID string, r InteractionRequest) InteractionRequestEvent {
 	return protocol.InteractionRequested(threadID, r)
@@ -90,20 +99,20 @@ func UserMessage(threadID, messageID string, blocks []UserBlock, clientMessageID
 func AssistantMessage(threadID, messageID string, blocks []ContentBlock, parent *string) AssistantMessageEvent {
 	return protocol.AssistantMessage(threadID, messageID, blocks, parent)
 }
-func ToolUseStart(threadID, messageID string, index int, toolUseID, name string, kind ToolKind, parent *string) ToolUseStartEvent {
-	return protocol.ToolUseStart(threadID, messageID, index, toolUseID, name, kind, parent)
+func ToolCall(threadID, messageID string, index int, toolCallID, title string, kind ToolKind, parent *string) ToolCallEvent {
+	return protocol.ToolCall(threadID, messageID, index, toolCallID, title, kind, parent)
 }
-func ToolInputDelta(threadID, toolUseID, partialJSON string) ToolInputDeltaEvent {
-	return protocol.ToolInputDelta(threadID, toolUseID, partialJSON)
+func ToolCallInputDelta(threadID, toolCallID, partialJSON string) ToolCallUpdateEvent {
+	return protocol.ToolCallInputDelta(threadID, toolCallID, partialJSON)
 }
-func ToolUseEnd(threadID, toolUseID string, input json.RawMessage) ToolUseEndEvent {
-	return protocol.ToolUseEnd(threadID, toolUseID, input)
+func ToolCallInput(threadID, toolCallID string, input json.RawMessage) ToolCallUpdateEvent {
+	return protocol.ToolCallInput(threadID, toolCallID, input)
 }
-func ToolOutputDelta(threadID, toolUseID, text string) ToolOutputDeltaEvent {
-	return protocol.ToolOutputDelta(threadID, toolUseID, text)
+func ToolCallOutputDelta(threadID, toolCallID, text string) ToolCallUpdateEvent {
+	return protocol.ToolCallOutputDelta(threadID, toolCallID, text)
 }
-func ToolResult(threadID, toolUseID string, content []ContentBlock, isError bool) ToolResultEvent {
-	return protocol.ToolResult(threadID, toolUseID, content, isError)
+func ToolCallResult(threadID, toolCallID string, content []ContentBlock, isError bool) ToolResultEvent {
+	return protocol.ToolCallResult(threadID, toolCallID, content, isError)
 }
 func ContextBoundary(threadID string, reason ContextBoundaryReason, tokensBefore *int) ContextBoundaryEvent {
 	return protocol.ContextBoundary(threadID, reason, tokensBefore)
@@ -173,6 +182,13 @@ type (
 	ServerEvent                 = protocol.ServerEvent
 	TranscriptEntry             = protocol.TranscriptEntry
 	TranscriptPage              = protocol.TranscriptPage
+	Meta                        = protocol.Meta
+	AgentOneMeta                = protocol.AgentOneMeta
+	UpdateContent               = protocol.UpdateContent
+	ToolCallContent             = protocol.ToolCallContent
+	ToolCallStatus              = protocol.ToolCallStatus
+	ToolCallPayload             = protocol.ToolCallPayload
+	ToolCallUpdatePayload       = protocol.ToolCallUpdatePayload
 	ThreadUpdatedEvent          = protocol.ThreadUpdatedEvent
 	ThreadDeletedEvent          = protocol.ThreadDeletedEvent
 	ContextUsageEvent           = protocol.ContextUsageEvent
@@ -183,12 +199,11 @@ type (
 	TurnFinishedEvent           = protocol.TurnFinishedEvent
 	UserMessageEvent            = protocol.UserMessageEvent
 	AssistantMessageEvent       = protocol.AssistantMessageEvent
-	TextDeltaEvent              = protocol.TextDeltaEvent
-	ThinkingDeltaEvent          = protocol.ThinkingDeltaEvent
-	ToolUseStartEvent           = protocol.ToolUseStartEvent
-	ToolInputDeltaEvent         = protocol.ToolInputDeltaEvent
-	ToolUseEndEvent             = protocol.ToolUseEndEvent
-	ToolOutputDeltaEvent        = protocol.ToolOutputDeltaEvent
+	AgentMessageChunkEvent      = protocol.AgentMessageChunkEvent
+	AgentThoughtChunkEvent      = protocol.AgentThoughtChunkEvent
+	UserMessageChunkEvent       = protocol.UserMessageChunkEvent
+	ToolCallEvent               = protocol.ToolCallEvent
+	ToolCallUpdateEvent         = protocol.ToolCallUpdateEvent
 	ToolResultEvent             = protocol.ToolResultEvent
 	InteractionRequestEvent     = protocol.InteractionRequestEvent
 	InteractionResolvedEvent    = protocol.InteractionResolvedEvent
@@ -239,6 +254,8 @@ const (
 	ToolWeb       = protocol.ToolWeb
 	ToolOther     = protocol.ToolOther
 )
+
+var ACPToolKind = protocol.ACPToolKind
 
 // Interaction kinds and scopes.
 const (

@@ -496,7 +496,7 @@ func (s *session) onStreamEvent(raw json.RawMessage) {
 		s.blockTools[event.Index] = event.ContentBlock.ID
 		messageID := s.messageID
 		s.Mu.Unlock()
-		s.Publish(protocol.ToolUseStart(s.ThreadID, messageID, event.Index,
+		s.Publish(protocol.ToolCall(s.ThreadID, messageID, event.Index,
 			event.ContentBlock.ID, event.ContentBlock.Name, toolKind(event.ContentBlock.Name), parent))
 
 	case "content_block_delta":
@@ -505,12 +505,12 @@ func (s *session) onStreamEvent(raw json.RawMessage) {
 		s.Mu.Unlock()
 		switch event.Delta.Type {
 		case "text_delta":
-			s.Publish(protocol.TextDelta(s.ThreadID, messageID, event.Index, event.Delta.Text, parent))
+			s.Publish(protocol.AgentMessageChunk(s.ThreadID, messageID, event.Index, event.Delta.Text, parent))
 		case "thinking_delta":
-			s.Publish(protocol.ThinkingDelta(s.ThreadID, messageID, event.Index, event.Delta.Thinking, parent))
+			s.Publish(protocol.AgentThoughtChunk(s.ThreadID, messageID, event.Index, event.Delta.Thinking, parent))
 		case "input_json_delta":
 			if toolUseID != "" {
-				s.Publish(protocol.ToolInputDelta(s.ThreadID, toolUseID, event.Delta.PartialJSON))
+				s.Publish(protocol.ToolCallInputDelta(s.ThreadID, toolUseID, event.Delta.PartialJSON))
 			}
 		}
 	}
@@ -535,7 +535,7 @@ func (s *session) onAssistant(raw json.RawMessage) {
 			if len(input) == 0 {
 				input = json.RawMessage("{}")
 			}
-			s.Publish(protocol.ToolUseEnd(s.ThreadID, block.ID, input))
+			s.Publish(protocol.ToolCallInput(s.ThreadID, block.ID, input))
 		}
 	}
 	s.Mu.Lock()
@@ -574,7 +574,7 @@ func (s *session) onUser(raw json.RawMessage) {
 	blocks := env.Message.blocks()
 	for _, block := range blocks {
 		if block.Type == "tool_result" {
-			s.Publish(protocol.ToolResult(s.ThreadID, block.ToolUseID, resultContent(block.Content), block.IsError))
+			s.Publish(protocol.ToolCallResult(s.ThreadID, block.ToolUseID, resultContent(block.Content), block.IsError))
 		}
 	}
 	if visible := userBlocks(blocks); len(visible) > 0 {

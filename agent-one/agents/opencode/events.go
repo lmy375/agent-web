@@ -102,19 +102,19 @@ func (b *Backend) onPartUpdated(threadID string, t *thread, properties json.RawM
 		t.tools[p.CallID] = true
 		t.Mu.Unlock()
 		if !started {
-			b.deps.Publish(protocol.ToolUseStart(threadID, p.MessageID, t.blockIndex(p.MessageID, p.ID), p.CallID, p.Tool, toolKind(p.Tool), nil))
+			b.deps.Publish(protocol.ToolCall(threadID, p.MessageID, t.blockIndex(p.MessageID, p.ID), p.CallID, p.Tool, toolKind(p.Tool), nil))
 			input := json.RawMessage("{}")
 			if p.State != nil && len(p.State.Input) > 0 {
 				input = p.State.Input
 			}
-			b.deps.Publish(protocol.ToolUseEnd(threadID, p.CallID, input))
+			b.deps.Publish(protocol.ToolCallInput(threadID, p.CallID, input))
 		}
 		if p.State != nil && p.State.Status != "running" && p.State.Status != "pending" {
 			output, failed := toolResult(p)
 			t.Mu.Lock()
 			delete(t.tools, p.CallID)
 			t.Mu.Unlock()
-			b.deps.Publish(protocol.ToolResult(threadID, p.CallID, []protocol.ContentBlock{protocol.Text(output)}, failed))
+			b.deps.Publish(protocol.ToolCallResult(threadID, p.CallID, []protocol.ContentBlock{protocol.Text(output)}, failed))
 		}
 	}
 }
@@ -134,13 +134,13 @@ func (b *Backend) onPartDelta(threadID string, t *thread, properties json.RawMes
 	t.Mu.Unlock()
 	index := t.blockIndex(payload.MessageID, payload.PartID)
 	if kind == "reasoning" {
-		b.deps.Publish(protocol.ThinkingDelta(threadID, payload.MessageID, index, payload.Delta, nil))
+		b.deps.Publish(protocol.AgentThoughtChunk(threadID, payload.MessageID, index, payload.Delta, nil))
 		return
 	}
 	// A delta for a part we have not seen settled yet is text: that is the only
 	// field OpenCode streams before the part itself arrives.
 	if kind == "text" || payload.Field == "text" {
-		b.deps.Publish(protocol.TextDelta(threadID, payload.MessageID, index, payload.Delta, nil))
+		b.deps.Publish(protocol.AgentMessageChunk(threadID, payload.MessageID, index, payload.Delta, nil))
 	}
 }
 

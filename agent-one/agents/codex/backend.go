@@ -554,7 +554,7 @@ func (b *Backend) transcriptEntries(threadID string, raw json.RawMessage) []prot
 		output, failed := parsed.toolOutput()
 		return []protocol.TranscriptEntry{
 			protocol.AssistantMessage(threadID, parsed.ID+"-call", []protocol.ContentBlock{call}, nil),
-			protocol.ToolResult(threadID, parsed.ID, []protocol.ContentBlock{protocol.Text(output)}, failed),
+			protocol.ToolCallResult(threadID, parsed.ID, []protocol.ContentBlock{protocol.Text(output)}, failed),
 		}
 	}
 	return nil

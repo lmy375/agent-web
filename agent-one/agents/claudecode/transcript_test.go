@@ -105,7 +105,7 @@ func TestAssistantLinesMergeByMessageID(t *testing.T) {
 	var got []struct {
 		Type      string `json:"type"`
 		MessageID string `json:"message_id"`
-		ToolUseID string `json:"tool_use_id"`
+		ToolUseID string `json:"toolCallId"`
 		Blocks    []struct {
 			Type string `json:"type"`
 			ID   string `json:"id"`
@@ -134,7 +134,7 @@ func TestAssistantLinesMergeByMessageID(t *testing.T) {
 			t.Fatalf("block %d is %q, want %q", i, name, want[i])
 		}
 	}
-	if got[1].Type != "tool_result" || got[1].ToolUseID != "tu_a" {
+	if got[1].Type != "tool_call_update" || got[1].ToolUseID != "tu_a" {
 		t.Fatalf("expected tu_a's result after the message, got %+v", got[1])
 	}
 	if got[2].Type != "assistant_message" || got[2].MessageID != "msg_2" {

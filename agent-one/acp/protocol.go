@@ -69,6 +69,7 @@ type agentCapabilities struct {
 	LoadSession         bool                `json:"loadSession"`
 	PromptCapabilities  promptCapabilities  `json:"promptCapabilities"`
 	SessionCapabilities sessionCapabilities `json:"sessionCapabilities"`
+	Meta                map[string]any      `json:"_meta,omitempty"`
 }
 
 type initializeResult struct {
@@ -102,16 +103,6 @@ type toolCallContent struct {
 	OldText    *string       `json:"oldText,omitempty"`
 	NewText    string        `json:"newText,omitempty"`
 	TerminalID string        `json:"terminalId,omitempty"`
-}
-
-type toolCall struct {
-	ToolCallID string            `json:"toolCallId"`
-	Title      string            `json:"title"`
-	Kind       string            `json:"kind,omitempty"`
-	Status     string            `json:"status,omitempty"`
-	Content    []toolCallContent `json:"content,omitempty"`
-	RawInput   json.RawMessage   `json:"rawInput,omitempty"`
-	RawOutput  json.RawMessage   `json:"rawOutput,omitempty"`
 }
 
 type toolCallUpdate struct {
@@ -244,129 +235,49 @@ type availableCommand struct {
 	Input       *availableCommandInput `json:"input,omitempty"`
 }
 
-// Session update variants sent as session/update notifications.
+// Session update notifications. Core updates reuse the agent-one protocol
+// event shapes directly; extension events ACP does not define travel as
+// custom _agent-one/event notifications.
 
-type sessionUpdate interface{ sessionUpdateKind() string }
+const extensionEventMethod = "_agent-one/event"
+
+var extensionEventTypes = []string{
+	"thread_updated",
+	"thread_deleted",
+	"context_usage",
+	"turn_started",
+	"turn_usage",
+	"turn_finished",
+	"user_message",
+	"assistant_message",
+	"interaction_request",
+	"interaction_resolved",
+	"context_boundary",
+	"background_tasks",
+	"background_task_finished",
+	"notice",
+	"error",
+}
 
 type updateNotification struct {
-	SessionID string        `json:"sessionId"`
-	Update    sessionUpdate `json:"update"`
+	SessionID string          `json:"sessionId"`
+	Update    json.RawMessage `json:"update"`
 }
 
-type userMessageChunkUpdate struct {
-	SessionUpdate string       `json:"sessionUpdate"`
-	Content       contentBlock `json:"content"`
+type extensionNotification struct {
+	SessionID string          `json:"sessionId"`
+	Event     json.RawMessage `json:"event"`
 }
-
-func (userMessageChunkUpdate) sessionUpdateKind() string { return "user_message_chunk" }
-
-type agentMessageChunkUpdate struct {
-	SessionUpdate string       `json:"sessionUpdate"`
-	Content       contentBlock `json:"content"`
-}
-
-func (agentMessageChunkUpdate) sessionUpdateKind() string { return "agent_message_chunk" }
-
-type agentThoughtChunkUpdate struct {
-	SessionUpdate string       `json:"sessionUpdate"`
-	Content       contentBlock `json:"content"`
-}
-
-func (agentThoughtChunkUpdate) sessionUpdateKind() string { return "agent_thought_chunk" }
-
-type toolCallUpdateNotification struct {
-	SessionUpdate string            `json:"sessionUpdate"`
-	ToolCallID    string            `json:"toolCallId"`
-	Title         string            `json:"title,omitempty"`
-	Kind          string            `json:"kind,omitempty"`
-	Status        string            `json:"status,omitempty"`
-	Content       []toolCallContent `json:"content,omitempty"`
-	RawInput      json.RawMessage   `json:"rawInput,omitempty"`
-}
-
-func (toolCallUpdateNotification) sessionUpdateKind() string { return "tool_call_update" }
-
-type toolCallNotification struct {
-	SessionUpdate string            `json:"sessionUpdate"`
-	ToolCallID    string            `json:"toolCallId"`
-	Title         string            `json:"title"`
-	Kind          string            `json:"kind,omitempty"`
-	Status        string            `json:"status,omitempty"`
-	Content       []toolCallContent `json:"content,omitempty"`
-	RawInput      json.RawMessage   `json:"rawInput,omitempty"`
-}
-
-func (toolCallNotification) sessionUpdateKind() string { return "tool_call" }
-
-type planUpdate struct {
-	SessionUpdate string      `json:"sessionUpdate"`
-	Entries       []planEntry `json:"entries"`
-}
-
-type planEntry struct {
-	Content  string `json:"content"`
-	Priority string `json:"priority"`
-	Status   string `json:"status"`
-}
-
-func (planUpdate) sessionUpdateKind() string { return "plan" }
 
 type availableCommandsUpdate struct {
 	SessionUpdate     string             `json:"sessionUpdate"`
 	AvailableCommands []availableCommand `json:"availableCommands"`
 }
 
-func (availableCommandsUpdate) sessionUpdateKind() string { return "available_commands_update" }
-
 type sessionInfoUpdate struct {
 	SessionUpdate string  `json:"sessionUpdate"`
 	Title         *string `json:"title,omitempty"`
 	UpdatedAt     string  `json:"updatedAt,omitempty"`
-}
-
-func (sessionInfoUpdate) sessionUpdateKind() string { return "session_info_update" }
-
-func mapToolKind(kind agentone.ToolKind) string {
-	switch kind {
-	case agentone.ToolShell:
-		return "execute"
-	case agentone.ToolFileEdit, agentone.ToolFileWrite:
-		return "edit"
-	case agentone.ToolFileRead:
-		return "read"
-	case agentone.ToolSearch:
-		return "search"
-	case agentone.ToolWeb:
-		return "fetch"
-	case agentone.ToolSubagent, agentone.ToolMCP, agentone.ToolTodo:
-		return "other"
-	}
-	return "other"
-}
-
-func contentBlockFromSDK(block agentone.ContentBlock) (contentBlock, bool) {
-	switch b := block.(type) {
-	case agentone.TextBlock:
-		return contentBlock{Type: "text", Text: b.Text}, true
-	case agentone.ThinkingBlock:
-		return contentBlock{Type: "text", Text: b.Text}, true
-	case agentone.ImageBlock:
-		return contentBlock{Type: "image", Data: b.DataBase64, MimeType: b.MediaType}, true
-	}
-	return contentBlock{}, false
-}
-
-func toolCallContents(blocks []agentone.ContentBlock) []toolCallContent {
-	out := make([]toolCallContent, 0, len(blocks))
-	for _, block := range blocks {
-		converted, ok := contentBlockFromSDK(block)
-		if !ok {
-			continue
-		}
-		convertedBlock := converted
-		out = append(out, toolCallContent{Type: "content", Content: &convertedBlock})
-	}
-	return out
 }
 
 func rawJSONObject(raw json.RawMessage) json.RawMessage {

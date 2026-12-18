@@ -168,10 +168,10 @@ func printTranscriptEntry(w io.Writer, entry agentone.TranscriptEntry) {
 		fmt.Fprintf(w, "assistant: %s\n", contentBlocksText(e.Blocks))
 	case agentone.ToolResultEvent:
 		label := "tool_result"
-		if e.IsError {
+		if e.Status == agentone.ToolCallFailed {
 			label = "tool_error"
 		}
-		fmt.Fprintf(w, "%s[%s]: %s\n", label, e.ToolUseID, contentBlocksText(e.Content))
+		fmt.Fprintf(w, "%s[%s]: %s\n", label, e.ToolCallID, toolCallContentsText(e.Content))
 	case agentone.ContextBoundaryEvent:
 		fmt.Fprintf(w, "[context boundary: %s]\n", e.Reason)
 	case agentone.BackgroundTaskFinishedEvent:
@@ -208,6 +208,22 @@ func contentBlocksText(blocks []agentone.ContentBlock) string {
 			parts = append(parts, fmt.Sprintf("[tool %s %s]", b.Name, string(b.Input)))
 		case agentone.ToolResultBlock:
 			parts = append(parts, fmt.Sprintf("[tool result %s] %s", b.ToolUseID, contentBlocksText(b.Content)))
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func toolCallContentsText(contents []agentone.ToolCallContent) string {
+	var parts []string
+	for _, item := range contents {
+		if item.Type != "content" || item.Content == nil {
+			continue
+		}
+		switch item.Content.Type {
+		case "text":
+			parts = append(parts, item.Content.Text)
+		case "image":
+			parts = append(parts, fmt.Sprintf("[image %s]", item.Content.MimeType))
 		}
 	}
 	return strings.Join(parts, "\n")

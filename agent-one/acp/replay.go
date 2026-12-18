@@ -64,52 +64,12 @@ func (s *session) replayTranscript(ctx context.Context) error {
 func (s *session) replayEntry(entry agentone.TranscriptEntry) {
 	switch e := entry.(type) {
 	case agentone.UserMessageEvent:
-		for _, block := range e.Blocks {
-			if converted, ok := contentBlockFromSDK(block); ok {
-				s.bridge.notify(s.threadID, userMessageChunkUpdate{
-					SessionUpdate: "user_message_chunk",
-					Content:       converted,
-				})
-			}
+		for _, chunk := range agentone.UserMessageChunks(s.threadID, e.MessageID, e.Blocks, e.ClientMessageID, e.ParentToolUseID) {
+			s.bridge.notifyEvent(s.threadID, chunk)
 		}
 	case agentone.AssistantMessageEvent:
-		for _, block := range e.Blocks {
-			switch b := block.(type) {
-			case agentone.TextBlock:
-				if b.Text != "" {
-					s.bridge.notify(s.threadID, agentMessageChunkUpdate{
-						SessionUpdate: "agent_message_chunk",
-						Content:       contentBlock{Type: "text", Text: b.Text},
-					})
-				}
-			case agentone.ThinkingBlock:
-				if b.Text != "" {
-					s.bridge.notify(s.threadID, agentThoughtChunkUpdate{
-						SessionUpdate: "agent_thought_chunk",
-						Content:       contentBlock{Type: "text", Text: b.Text},
-					})
-				}
-			case agentone.ToolUseBlock:
-				s.bridge.notify(s.threadID, toolCallNotification{
-					SessionUpdate: "tool_call",
-					ToolCallID:    b.ID,
-					Title:         b.Name,
-					Kind:          mapToolKind(b.ToolKind),
-					Status:        "completed",
-					RawInput:      rawJSONObject(b.Input),
-				})
-			}
-		}
+		s.expandAssistantBlocks(e.MessageID, e.Blocks, e.ParentToolUseID, nil)
 	case agentone.ToolResultEvent:
-		status := "completed"
-		if e.IsError {
-			status = "failed"
-		}
-		s.bridge.notify(s.threadID, toolCallUpdateNotification{
-			SessionUpdate: "tool_call_update",
-			ToolCallID:    e.ToolUseID,
-			Status:        status,
-			Content:       toolCallContents(e.Content),
-		})
+		s.bridge.notifyEvent(s.threadID, e)
 	}
 }

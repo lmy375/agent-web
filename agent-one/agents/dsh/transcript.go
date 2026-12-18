@@ -182,7 +182,7 @@ func transcriptEntry(threadID string, ev sessionEvent) (harness.Keyed, bool) {
 		}
 		return harness.Keyed{
 			ID:    key,
-			Entry: protocol.ToolResult(threadID, data.Message.ToolCallID, blocks, isError).At(at),
+			Entry: protocol.ToolCallResult(threadID, data.Message.ToolCallID, blocks, isError).At(at),
 		}, true
 	case "compaction/summary":
 		var data compactionSummaryData

@@ -67,6 +67,26 @@ const (
 	ToolOther     ToolKind = "other"
 )
 
+// ACPToolKind maps the detailed category onto the ACP ToolKind enum. The
+// detailed value stays in _meta.agent-one.tool_kind for clients that render
+// more specific icons; ACP peers get the standard vocabulary.
+func ACPToolKind(kind ToolKind) string {
+	switch kind {
+	case ToolFileRead:
+		return "read"
+	case ToolFileEdit, ToolFileWrite:
+		return "edit"
+	case ToolShell:
+		return "execute"
+	case ToolSearch:
+		return "search"
+	case ToolWeb:
+		return "fetch"
+	default:
+		return "other"
+	}
+}
+
 // InteractionKind is what the harness is blocking on.
 type InteractionKind string
 

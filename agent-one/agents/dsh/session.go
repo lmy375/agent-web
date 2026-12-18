@@ -689,7 +689,7 @@ func (s *session) onToolResult(ev sessionEvent) {
 	if len(blocks) == 0 && data.Error != nil && data.Error.Reason != "" {
 		blocks = append(blocks, protocol.Text(data.Error.Reason))
 	}
-	s.Publish(protocol.ToolResult(s.ThreadID, data.Message.ToolCallID, blocks, isError).At(eventTime(ev)))
+	s.Publish(protocol.ToolCallResult(s.ThreadID, data.Message.ToolCallID, blocks, isError).At(eventTime(ev)))
 }
 
 func (s *session) onRequestContext(ev sessionEvent) {

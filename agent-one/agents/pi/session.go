@@ -447,21 +447,21 @@ func (s *session) onMessageUpdate(raw json.RawMessage) {
 
 	switch event.Type {
 	case "text_delta":
-		s.Publish(protocol.TextDelta(s.ThreadID, messageID, event.ContentIndex, event.Delta, nil))
+		s.Publish(protocol.AgentMessageChunk(s.ThreadID, messageID, event.ContentIndex, event.Delta, nil))
 	case "thinking_delta":
-		s.Publish(protocol.ThinkingDelta(s.ThreadID, messageID, event.ContentIndex, event.Delta, nil))
+		s.Publish(protocol.AgentThoughtChunk(s.ThreadID, messageID, event.ContentIndex, event.Delta, nil))
 	case "toolcall_start":
-		s.Publish(protocol.ToolUseStart(s.ThreadID, messageID, event.ContentIndex, event.ID, event.ToolName, toolKind(event.ToolName), nil))
+		s.Publish(protocol.ToolCall(s.ThreadID, messageID, event.ContentIndex, event.ID, event.ToolName, toolKind(event.ToolName), nil))
 	case "toolcall_delta":
 		if toolUseID != "" {
-			s.Publish(protocol.ToolInputDelta(s.ThreadID, toolUseID, event.Delta))
+			s.Publish(protocol.ToolCallInputDelta(s.ThreadID, toolUseID, event.Delta))
 		}
 	case "toolcall_end":
 		input := event.ToolCall.Arguments
 		if len(input) == 0 {
 			input = json.RawMessage("{}")
 		}
-		s.Publish(protocol.ToolUseEnd(s.ThreadID, event.ToolCall.ID, input))
+		s.Publish(protocol.ToolCallInput(s.ThreadID, event.ToolCall.ID, input))
 	}
 }
 
@@ -573,7 +573,7 @@ func (s *session) onToolUpdate(raw json.RawMessage) {
 	if delta == "" {
 		return
 	}
-	s.Publish(protocol.ToolOutputDelta(s.ThreadID, env.ToolCallID, delta))
+	s.Publish(protocol.ToolCallOutputDelta(s.ThreadID, env.ToolCallID, delta))
 }
 
 // onSettled closes the turn. agent_settled is pi's word that nothing more

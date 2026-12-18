@@ -253,7 +253,46 @@ export type InteractionDecision =
 
 // --- server events ---
 
-interface EventBase { ts: string; thread_id: string }
+/** ACP ContentBlock shape used by streamed updates. */
+export interface UpdateContent {
+  type: 'text' | 'image'
+  text?: string
+  data?: string
+  mimeType?: string
+}
+
+/** ACP ToolCallContent shape used by tool result updates. */
+export interface ToolCallContent {
+  type: 'content' | 'diff' | 'terminal'
+  content?: UpdateContent
+  path?: string
+  oldText?: string | null
+  newText?: string
+  terminalId?: string
+}
+
+export type ToolCallStatus = 'pending' | 'in_progress' | 'completed' | 'failed'
+
+/** Agent-one's fields inside an ACP update's _meta bag. */
+export interface AgentOneMeta {
+  message_id?: string
+  block_index?: number
+  parent_tool_use_id?: string | null
+  client_message_id?: string | null
+  tool_kind?: ToolKind
+  partial_json_delta?: string
+  output_delta?: string
+}
+
+export interface EventMeta {
+  'agent-one'?: AgentOneMeta
+}
+
+interface EventBase { ts: string; thread_id: string; _meta?: EventMeta }
+
+export function agentOneMeta(event: { _meta?: EventMeta }): AgentOneMeta {
+  return event._meta?.['agent-one'] ?? {}
+}
 
 export type ServerEvent =
   | (EventBase & { type: 'thread_updated'; summary: ThreadSummary })
@@ -264,13 +303,11 @@ export type ServerEvent =
   | (EventBase & { type: 'turn_finished'; client_message_id: string; summary: TurnSummary })
   | (EventBase & { type: 'user_message'; message_id: string; blocks: UserBlock[]; client_message_id: string | null; parent_tool_use_id: string | null })
   | (EventBase & { type: 'assistant_message'; message_id: string; blocks: ContentBlock[]; parent_tool_use_id: string | null })
-  | (EventBase & { type: 'text_delta'; message_id: string; block_index: number; text: string; parent_tool_use_id: string | null })
-  | (EventBase & { type: 'thinking_delta'; message_id: string; block_index: number; text: string; parent_tool_use_id: string | null })
-  | (EventBase & { type: 'tool_use_start'; message_id: string; block_index: number; tool_use_id: string; name: string; tool_kind: ToolKind; parent_tool_use_id: string | null })
-  | (EventBase & { type: 'tool_input_delta'; tool_use_id: string; partial_json: string })
-  | (EventBase & { type: 'tool_use_end'; tool_use_id: string; input: Record<string, unknown> })
-  | (EventBase & { type: 'tool_output_delta'; tool_use_id: string; text: string })
-  | (EventBase & { type: 'tool_result'; tool_use_id: string; content: (TextBlock | ImageBlock)[]; is_error: boolean })
+  | (EventBase & { type: 'user_message_chunk'; content: UpdateContent })
+  | (EventBase & { type: 'agent_message_chunk'; content: UpdateContent })
+  | (EventBase & { type: 'agent_thought_chunk'; content: UpdateContent })
+  | (EventBase & { type: 'tool_call'; toolCallId: string; title: string; kind?: string; status?: ToolCallStatus; content?: ToolCallContent[]; rawInput?: Record<string, unknown>; rawOutput?: unknown })
+  | (EventBase & { type: 'tool_call_update'; toolCallId: string; title?: string; kind?: string; status?: ToolCallStatus; content?: ToolCallContent[]; rawInput?: Record<string, unknown>; rawOutput?: unknown })
   | (EventBase & { type: 'interaction_request'; request: InteractionRequest })
   | (EventBase & { type: 'interaction_resolved'; request_id: string; decision: InteractionDecision | null })
   | (EventBase & { type: 'context_boundary'; reason: 'auto_compaction' | 'manual_compaction'; tokens_before: number | null })
@@ -290,13 +327,11 @@ export const SERVER_EVENT_TYPES: { [K in ServerEvent['type']]: K } = {
   turn_finished: 'turn_finished',
   user_message: 'user_message',
   assistant_message: 'assistant_message',
-  text_delta: 'text_delta',
-  thinking_delta: 'thinking_delta',
-  tool_use_start: 'tool_use_start',
-  tool_input_delta: 'tool_input_delta',
-  tool_use_end: 'tool_use_end',
-  tool_output_delta: 'tool_output_delta',
-  tool_result: 'tool_result',
+  user_message_chunk: 'user_message_chunk',
+  agent_message_chunk: 'agent_message_chunk',
+  agent_thought_chunk: 'agent_thought_chunk',
+  tool_call: 'tool_call',
+  tool_call_update: 'tool_call_update',
   interaction_request: 'interaction_request',
   interaction_resolved: 'interaction_resolved',
   context_boundary: 'context_boundary',
@@ -313,7 +348,7 @@ export type StreamErrorCode =
 /** What both harnesses persist. A page of these renders exactly like the stream. */
 export type TranscriptEntry = Extract<
   ServerEvent,
-  { type: 'user_message' | 'assistant_message' | 'tool_result' | 'context_boundary' | 'background_task_finished' }
+  { type: 'user_message' | 'assistant_message' | 'tool_call_update' | 'context_boundary' | 'background_task_finished' }
 >
 
 export interface TranscriptPage {

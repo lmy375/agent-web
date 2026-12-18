@@ -103,7 +103,7 @@ func permissionPlan(request agentone.InteractionRequest, payload agentone.Permis
 		toolCall: toolCallUpdate{
 			ToolCallID: toolCallID,
 			Title:      title,
-			Kind:       mapToolKind(payload.ToolKind),
+			Kind:       agentone.ACPToolKind(payload.ToolKind),
 			Status:     "pending",
 			RawInput:   rawJSONObject(payload.ToolInput),
 		},

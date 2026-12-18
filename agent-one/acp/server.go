@@ -176,6 +176,14 @@ func (b *bridge) handleInitialize(raw json.RawMessage) (any, func(), *rpcError) 
 				List:   &struct{}{},
 				Resume: &struct{}{},
 			},
+			Meta: map[string]any{
+				"agent-one": map[string]any{
+					"version":           1,
+					"eventNotification": extensionEventMethod,
+					"extensionEvents":   extensionEventTypes,
+					"metaNamespace":     "agent-one",
+				},
+			},
 		},
 		AgentInfo:   implementation{Name: "agent-one", Title: "agent-one", Version: b.opts.Version},
 		AuthMethods: []json.RawMessage{},
@@ -282,12 +290,55 @@ func (b *bridge) writeErrorResponse(id json.RawMessage, rpcErr *rpcError) {
 	b.writeMessage(responseMessage{JSONRPC: "2.0", ID: id, Error: rpcErr})
 }
 
-func (b *bridge) notify(sessionID string, update sessionUpdate) {
+func (b *bridge) notify(sessionID string, update any) {
+	raw, err := json.Marshal(update)
+	if err != nil {
+		log.Printf("agent-one acp: encode update failed: %v", err)
+		return
+	}
 	b.writeMessage(struct {
 		JSONRPC string             `json:"jsonrpc"`
 		Method  string             `json:"method"`
 		Params  updateNotification `json:"params"`
-	}{JSONRPC: "2.0", Method: "session/update", Params: updateNotification{SessionID: sessionID, Update: update}})
+	}{JSONRPC: "2.0", Method: "session/update", Params: updateNotification{SessionID: sessionID, Update: raw}})
+}
+
+// notifyEvent serializes an agent-one session update event directly as ACP's
+// update object: type becomes sessionUpdate, the envelope fields are dropped,
+// and every payload field including _meta is carried over unchanged.
+func (b *bridge) notifyEvent(sessionID string, event agentone.ServerEvent) {
+	payload, err := json.Marshal(event)
+	if err != nil {
+		log.Printf("agent-one acp: encode event failed: %v", err)
+		return
+	}
+	var update map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &update); err != nil {
+		log.Printf("agent-one acp: decode event failed: %v", err)
+		return
+	}
+	delete(update, "type")
+	delete(update, "ts")
+	delete(update, "thread_id")
+	kind, _ := json.Marshal(agentone.EventType(event))
+	update["sessionUpdate"] = kind
+	b.notify(sessionID, update)
+}
+
+// notifyExtension sends an agent-one event that ACP has no session update
+// variant for as an underscore-prefixed custom notification. ACP clients that
+// do not know the method ignore it.
+func (b *bridge) notifyExtension(sessionID string, event agentone.ServerEvent) {
+	payload, err := json.Marshal(event)
+	if err != nil {
+		log.Printf("agent-one acp: encode extension event failed: %v", err)
+		return
+	}
+	b.writeMessage(struct {
+		JSONRPC string                `json:"jsonrpc"`
+		Method  string                `json:"method"`
+		Params  extensionNotification `json:"params"`
+	}{JSONRPC: "2.0", Method: extensionEventMethod, Params: extensionNotification{SessionID: sessionID, Event: payload}})
 }
 
 func idKey(raw json.RawMessage) string {

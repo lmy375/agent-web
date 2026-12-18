@@ -655,7 +655,7 @@ func (b *Backend) Transcript(ctx context.Context, rec chat.ThreadRecord, before 
 			if p.Type == "tool" && p.State != nil && p.State.Status != "running" {
 				output, failed := toolResult(p)
 				page.Entries = append(page.Entries,
-					protocol.ToolResult(rec.ThreadID, p.CallID, []protocol.ContentBlock{protocol.Text(output)}, failed))
+					protocol.ToolCallResult(rec.ThreadID, p.CallID, []protocol.ContentBlock{protocol.Text(output)}, failed))
 			}
 		}
 	}

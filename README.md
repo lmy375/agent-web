@@ -348,11 +348,26 @@ clients can select one per session with `_meta: {"agent-one": {"agent":
 `configOptions`. `mcpServers` on `session/new` must be empty because harness
 MCP servers are configured by the harness itself.
 
+The SDK event stream uses ACP's `session/update` vocabulary and payload fields
+directly: `agent_message_chunk`, `agent_thought_chunk`, `user_message_chunk`,
+`tool_call` and `tool_call_update`. Message ids, block positions, detailed
+tool kinds and incremental argument/output deltas travel under
+`_meta["agent-one"]`, which ACP allows on every update object. Events ACP has
+no variant for (`turn_started`, `turn_usage`, `turn_finished`, `context_usage`,
+`context_boundary`, `background_tasks`, `background_task_finished`, `notice`,
+`error`, `interaction_request`, `interaction_resolved`, `thread_updated`, and
+the settled `user_message` / `assistant_message` snapshots) are sent as
+`_agent-one/event` notifications with `{sessionId, event}`. `initialize`
+advertises this surface in `agentCapabilities._meta["agent-one"]`; ACP clients
+that do not recognize the underscore-prefixed method ignore it. The web server
+and CLI consume the same SDK events over SSE and JSON lines, so the ACP bridge
+only changes the envelope and does not translate update fields.
+
 ## How it works
 
 - [agent-one/protocol](agent-one/protocol) — the shared vocabulary.
   Closed enums with a comment on each member naming the native value it maps to;
-  22 server events; 5 client commands; 3 interaction kinds.
+  20 server events; 5 client commands; 3 interaction kinds.
 - [agent-one/chat](agent-one/chat) — `Service` dispatches by kind
   and is the single place kind-neutral policy lives. `Registry` is the SQLite
   database of threads this UI created, so the directory never lists a session

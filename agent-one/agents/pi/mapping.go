@@ -127,7 +127,7 @@ func messageEntry(threadID string, m agentMessage, clientMessageID *string) (pro
 		}
 		return protocol.AssistantMessage(threadID, m.id(), contentBlocks(m.Content), nil).At(m.at()), true
 	case "toolResult":
-		return protocol.ToolResult(threadID, m.ToolCallID, resultContent(m.Content), m.IsError).At(m.at()), true
+		return protocol.ToolCallResult(threadID, m.ToolCallID, resultContent(m.Content), m.IsError).At(m.at()), true
 	}
 	return nil, false
 }

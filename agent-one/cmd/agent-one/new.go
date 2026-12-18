@@ -142,18 +142,18 @@ func streamTurn(
 				}
 			}
 			switch e := event.(type) {
-			case agentone.TextDeltaEvent:
+			case agentone.AgentMessageChunkEvent:
 				if !jsonOut {
-					fmt.Fprint(stdout, e.Text)
+					fmt.Fprint(stdout, e.Content.Text)
 					printedText = true
 				}
-			case agentone.ThinkingDeltaEvent:
+			case agentone.AgentThoughtChunkEvent:
 				if !jsonOut {
-					fmt.Fprint(stderr, e.Text)
+					fmt.Fprint(stderr, e.Content.Text)
 				}
-			case agentone.ToolUseStartEvent:
+			case agentone.ToolCallEvent:
 				if !jsonOut {
-					fmt.Fprintf(stderr, "\n[tool] %s\n", e.Name)
+					fmt.Fprintf(stderr, "\n[tool] %s\n", e.Title)
 				}
 			case agentone.InteractionRequestEvent:
 				decision := askInteraction(reader, e.Request, stderr)

@@ -123,7 +123,7 @@ func transcriptEntries(threadID string, line transcriptLine) []protocol.Transcri
 		out := []protocol.TranscriptEntry{}
 		for _, block := range blocks {
 			if block.Type == "tool_result" {
-				out = append(out, protocol.ToolResult(threadID, block.ToolUseID,
+				out = append(out, protocol.ToolCallResult(threadID, block.ToolUseID,
 					resultContent(block.Content), block.IsError).At(line.Timestamp))
 			}
 		}
