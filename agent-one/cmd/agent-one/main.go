@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/lmy375/agent-web/agent-one"
@@ -81,6 +82,41 @@ func parseFlags(fs *flag.FlagSet, args []string) (bool, int) {
 		return false, 2
 	}
 	return true, 0
+}
+
+// parseFlagsAndPositionals accepts flags before or after positional arguments,
+// matching the usage examples printed by the CLI.
+func parseFlagsAndPositionals(fs *flag.FlagSet, args []string) ([]string, error) {
+	flagArgs := make([]string, 0, len(args))
+	var positionals []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			positionals = append(positionals, args[i+1:]...)
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			positionals = append(positionals, arg)
+			continue
+		}
+		flagArgs = append(flagArgs, arg)
+		if strings.Contains(arg, "=") {
+			continue
+		}
+		name := strings.TrimLeft(arg, "-")
+		f := fs.Lookup(name)
+		if f == nil {
+			continue
+		}
+		if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
+			continue
+		}
+		if i+1 < len(args) {
+			i++
+			flagArgs = append(flagArgs, args[i])
+		}
+	}
+	return positionals, fs.Parse(flagArgs)
 }
 
 func signalContext() (context.Context, context.CancelFunc) {

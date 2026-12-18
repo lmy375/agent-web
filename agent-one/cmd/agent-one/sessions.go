@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"strings"
@@ -85,14 +87,18 @@ func runShow(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("show", stderr)
 	common := addCommonFlags(fs)
 	jsonOut := fs.Bool("json", false, "print JSON")
-	if ok, code := parseFlags(fs, args); !ok {
-		return code
+	positionals, err := parseFlagsAndPositionals(fs, args)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
 	}
-	if fs.NArg() != 1 {
+	if len(positionals) != 1 {
 		fmt.Fprintln(stderr, "usage: agent-one show <thread-id> [--json]")
 		return 2
 	}
-	threadID := fs.Arg(0)
+	threadID := positionals[0]
 	ctx, cancel := signalContext()
 	defer cancel()
 	svc, err := common.open()

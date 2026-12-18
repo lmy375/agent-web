@@ -25,7 +25,7 @@ func runNew(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := newFlagSet("new", stderr)
 	common := addCommonFlags(fs)
 	agent := fs.String("agent", "", "agent kind to run the session")
-	cwd := fs.String("cwd", common.rootDir, "working directory for the session")
+	cwd := fs.String("cwd", "", "working directory for the session; defaults to --root-dir")
 	model := fs.String("model", "", "model id for the session")
 	var sets stringList
 	fs.Var(&sets, "set", "agent setting as key=value (repeatable)")
@@ -33,6 +33,9 @@ func runNew(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	jsonOut := fs.Bool("json", false, "print JSON, or newline-delimited events with --prompt")
 	if ok, code := parseFlags(fs, args); !ok {
 		return code
+	}
+	if *cwd == "" {
+		*cwd = common.rootDir
 	}
 	if *agent == "" {
 		fmt.Fprintln(stderr, "error: --agent is required")
