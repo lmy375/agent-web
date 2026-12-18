@@ -76,10 +76,9 @@ type item struct {
 	Summary []string `json:"summary"`
 	// userMessage
 	ClientID string `json:"clientId"`
-	Content  []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	} `json:"content"`
+	// Reasoning content is a list of strings while user content is a list of
+	// typed text objects; keeping the raw form lets both decode.
+	Content json.RawMessage `json:"content"`
 	// commandExecution
 	Command          string `json:"command"`
 	Cwd              string `json:"cwd"`
@@ -157,20 +156,43 @@ func (i item) reasoningText() string {
 	if joined := strings.Join(i.Summary, "\n\n"); strings.TrimSpace(joined) != "" {
 		return joined
 	}
+	parts := i.contentTexts()
+	joined := strings.Join(parts, "\n\n")
+	if strings.TrimSpace(joined) != "" {
+		return joined
+	}
 	return i.textContent()
+}
+
+func (i item) contentTexts() []string {
+	if len(i.Content) == 0 {
+		return nil
+	}
+	var plain []string
+	if json.Unmarshal(i.Content, &plain) == nil {
+		return plain
+	}
+	var typed []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(i.Content, &typed) == nil {
+		parts := make([]string, 0, len(typed))
+		for _, part := range typed {
+			if part.Text != "" {
+				parts = append(parts, part.Text)
+			}
+		}
+		return parts
+	}
+	return nil
 }
 
 func (i item) textContent() string {
 	if i.Text != "" {
 		return i.Text
 	}
-	parts := make([]string, 0, len(i.Content))
-	for _, c := range i.Content {
-		if c.Text != "" {
-			parts = append(parts, c.Text)
-		}
-	}
-	return strings.Join(parts, "")
+	return strings.Join(i.contentTexts(), "")
 }
 
 func (i item) userContent() []protocol.UserBlock {

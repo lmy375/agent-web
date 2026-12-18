@@ -53,6 +53,9 @@ type thread struct {
 	lastUsage *protocol.Usage
 	// tools maps a Codex item id to the tool_use id the client already saw.
 	tools map[string]bool
+	// errorNotified records that this turn already streamed an error so
+	// turn/completed does not show the same failure twice.
+	errorNotified bool
 }
 
 func newThread() *thread {

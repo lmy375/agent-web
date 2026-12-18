@@ -61,6 +61,7 @@ func (b *Backend) onNotification(method string, params json.RawMessage) {
 		_ = json.Unmarshal(params, &payload)
 		t.Mu.Lock()
 		t.turnID = payload.Turn.ID
+		t.errorNotified = false
 		clientMessageID := t.Turn
 		// A turn Codex opened by itself was never claimed by a prompt, so this
 		// notification is the earliest this thread knows of it.
@@ -123,7 +124,24 @@ func (b *Backend) onNotification(method string, params json.RawMessage) {
 		b.deps.Publish(protocol.ContextBoundary(threadID, protocol.CompactManual, nil))
 
 	case "error":
-		b.deps.Publish(protocol.StreamError(threadID, classifyError(params), errorMessage(params), false))
+		var payload struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+			WillRetry bool `json:"willRetry"`
+		}
+		if json.Unmarshal(params, &payload) != nil || payload.WillRetry || payload.Error.Message == "" {
+			return
+		}
+		t.Mu.Lock()
+		if t.errorNotified {
+			t.Mu.Unlock()
+			return
+		}
+		t.errorNotified = true
+		t.Mu.Unlock()
+		message := payload.Error.Message
+		b.deps.Publish(protocol.StreamError(threadID, classifyMessage(message), message, false))
 	}
 }
 
@@ -141,8 +159,8 @@ func (b *Backend) onTurnCompleted(threadID string, t *thread, params json.RawMes
 	b.resolveAllPending(threadID, t)
 
 	t.Mu.Lock()
-	clientMessageID, interrupted := t.Turn, t.Interrupted
-	t.Turn, t.turnID, t.Interrupted = "", "", false
+	clientMessageID, interrupted, errorNotified := t.Turn, t.Interrupted, t.errorNotified
+	t.Turn, t.turnID, t.Interrupted, t.errorNotified = "", "", false, false
 	status := turnStatus(payload.Turn.Status)
 	if interrupted {
 		status = protocol.TurnInterrupted
@@ -156,8 +174,9 @@ func (b *Backend) onTurnCompleted(threadID string, t *thread, params json.RawMes
 	t.LastTurn = &summary
 	t.Mu.Unlock()
 
-	if payload.Turn.Error != nil && !interrupted {
-		b.deps.Publish(protocol.StreamError(threadID, protocol.ErrOther, payload.Turn.Error.Message, false))
+	if payload.Turn.Error != nil && !interrupted && !errorNotified {
+		message := payload.Turn.Error.Message
+		b.deps.Publish(protocol.StreamError(threadID, classifyMessage(message), message, false))
 	}
 	b.deps.Publish(protocol.TurnFinished(threadID, clientMessageID, summary))
 	b.setState(threadID, protocol.StateIdle)
@@ -467,22 +486,10 @@ func rateLimitMessage(params json.RawMessage) string {
 	return fmt.Sprintf("Codex usage is at %.0f%% of the current window", payload.RateLimits.Primary.UsedPercent)
 }
 
-func errorMessage(params json.RawMessage) string {
-	var payload struct {
-		Message string `json:"message"`
-		Error   string `json:"error"`
-	}
-	_ = json.Unmarshal(params, &payload)
-	if payload.Message != "" {
-		return payload.Message
-	}
-	return payload.Error
-}
-
-func classifyError(params json.RawMessage) protocol.StreamErrorCode {
-	lower := strings.ToLower(errorMessage(params))
+func classifyMessage(message string) protocol.StreamErrorCode {
+	lower := strings.ToLower(message)
 	switch {
-	case strings.Contains(lower, "rate limit"), strings.Contains(lower, "usage limit"):
+	case strings.Contains(lower, "rate limit"), strings.Contains(lower, "usage limit"), strings.Contains(lower, "too many requests"):
 		return protocol.ErrRateLimited
 	case strings.Contains(lower, "context window"), strings.Contains(lower, "too long"):
 		return protocol.ErrContextOverflow
