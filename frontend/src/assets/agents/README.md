@@ -7,6 +7,7 @@ SVG assets from [LobeHub Icons](https://github.com/lobehub/lobe-icons), retrieve
 | --- | --- |
 | `claude-code.svg` | [claudecode-color.svg](https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/claudecode-color.svg) |
 | `codex.svg` | [codex.svg](https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/codex.svg) |
+| `dsh.svg` | [deepseek-color.svg](https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/deepseek-color.svg) |
 | `opencode.svg` | [opencode.svg](https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/opencode.svg) |
 | `pi.svg` | drawn from the logo in [pi-logo.ts](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/src/modes/interactive/components/pi-logo.ts), brand colors `#E48A7A`, `#4F8EB3`, `#EAB65D` |
 

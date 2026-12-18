@@ -5,7 +5,9 @@ English | [简体中文](README.zh.md)
 A remote, browser-based UI for the coding agents installed on one machine.
 Today that is [Claude Code](https://docs.anthropic.com/en/docs/claude-code),
 [Codex](https://developers.openai.com/codex/cli),
-[OpenCode](https://opencode.ai) and [Pi](https://github.com/earendil-works/pi) —
+[OpenCode](https://opencode.ai),
+[Pi](https://github.com/earendil-works/pi) and
+[DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) —
 different processes, different wire protocols, one chat.
 
 Single user, no accounts. Run it on localhost or behind a private network / VPN.
@@ -18,7 +20,8 @@ Single user, no accounts. Run it on localhost or behind a private network / VPN.
 │                      │  SSE   /api/events (directory)  │     ├── claudecode ── claude ────┼─► stream-json stdio
 └──────────────────────┘                                 │     ├── codex ─────── codex ────┼─► JSON-RPC stdio
                                                          │     ├── opencode ──── opencode ─┼─► HTTP + SSE
-                                                         │     └── pi ────────── pi ───────┼─► JSON lines stdio
+                                                         │     ├── pi ────────── pi ───────┼─► JSON lines stdio
+                                                         │     └── dsh ───────── dsh ──────┼─► JSON-RPC stdio
                                                          └──────────────────────────────────┘
 ```
 
@@ -28,7 +31,7 @@ Every harness has its own idea of a conversation: Claude Code is one subprocess
 per session speaking newline JSON, Codex is a single `app-server` multiplexing
 every thread over JSON-RPC, OpenCode is an HTTP server you talk to like any
 other API, Pi is again one subprocess per session, answering each command by
-the id it was sent with. Behind all four is the same shape — a turn, streamed text and
+the id it was sent with. Behind all of them is the same shape — a turn, streamed text and
 reasoning, tool calls with results, and the moments where the agent stops and
 asks you something.
 
@@ -73,12 +76,16 @@ works: the same transcript, the same permission card, the same composer.
 | Codex | `npm i -g @openai/codex` | `codex login` | `codex doctor` | 0.153.2 |
 | OpenCode | `npm i -g opencode-ai` | `opencode auth login` | `opencode models` | 1.18.31 |
 | Pi | `npm i -g @earendil-works/pi-coding-agent` | `pi`, then `/login` | `pi --list-models` | 0.85.1 |
+| DeepSeek Harness | `npm i -g @deepseek-ai/dsh` | sign in with a DeepSeek account in DSH, or set `DEEPSEEK_API_KEY` | `dsh --version` | 0.3.0-rc.3 |
 
 An agent that is missing or signed out still appears in the UI, greyed out with
 the reason — the others keep working.
 
+DeepSeek Harness needs Node.js `^24.22.3 || >=26.13.1`; the Node 22 above is
+only for the frontend build.
+
 **Built against** is the version each adapter was written and verified on. None
-of the four publishes a stable wire protocol: flags, JSON-RPC notification
+of them publishes a stable wire protocol: flags, JSON-RPC notification
 names and event fields move between releases, and the adapters read them
 directly. So a much newer CLI usually keeps working and loses one specific thing
 quietly — reasoning stops appearing, a tool card stops being drawn — rather than
@@ -138,8 +145,9 @@ fewer, and picking a different agent redraws the row instead of carrying over a
 value that means nothing to it. The knobs are the harness's: Claude Code offers
 `permission-mode` and `effort`, Codex offers `approvalPolicy` and `sandbox`
 separately because that is how the app-server asks, OpenCode offers the
-`agent` list its own config defines, and Pi offers `thinking`, the level
-`pi --thinking` takes. Every option defaults to what that agent
+`agent` list its own config defines, Pi offers `thinking`, the level
+`pi --thinking` takes, and DeepSeek Harness offers `reasoning_effort`, the
+levels its profile reports. Every option defaults to what that agent
 reports and can be changed later from the composer.
 
 The working directory is the one choice a thread cannot revisit, so the dialog
@@ -172,13 +180,13 @@ descriptor and shown beside it in the same dialog.
 | Codex | yes | yes | `developerInstructions` / `baseInstructions` on `thread/start` |
 | OpenCode | yes | no | the message's `system`, carried alongside the server's own baseline |
 | Pi | yes | yes | `--append-system-prompt` / `--system-prompt` |
+| DeepSeek Harness | yes | no | a generated `--patch` overlay sets the system-prompt entry's `personaSuffix` alongside its default `personaPrefix` |
 
 A thread is given the prompt as it stood when the thread was created, and keeps
 it: **editing the setting reaches the threads started next, never the
-conversations already under way.** Two of the harnesses take the prompt as a
-launch flag and a third takes it when the conversation opens, so following a
-later edit would mean one set of instructions for the turns before it and
-another for the turns after.
+conversations already under way.** Harnesses read the prompt when a process
+starts or a conversation opens, so following a later edit would mean one set of
+instructions for the turns before it and another for the turns after.
 
 Replacing is the whole prompt: a harness's own instructions include how it is
 told to use its tools, and standing those down changes how the agent works, not
@@ -202,6 +210,7 @@ endpoint and model in place of its own:
 | Codex | `-c model_provider="agent_web"` plus a generated `model_providers.agent_web` (`base_url`, `OPENAI_API_KEY`, `wire_api="responses"`), `-c model=...`, and `OPENAI_API_KEY` / `OPENAI_BASE_URL` in the environment |
 | OpenCode | `OPENCODE_CONFIG_CONTENT` declares an `agent-web` provider and its single model; prompts name `agent-web/<model>` |
 | Pi | a generated `<AGENT_WEB_DATA_DIR>/pi-agent/models.json` provider, selected with `PI_CODING_AGENT_DIR` |
+| DeepSeek Harness | a generated `<AGENT_WEB_DATA_DIR>/dsh` `--patch` overlay declares an `agent-web` provider (`openai-completions`, key in `AGENT_WEB_DSH_API_KEY`) and selects `agent-web/<model>` |
 
 The agent runtime descriptors are probed again under the new configuration, so
 the model picker shows the configured model, and a running process started
@@ -209,7 +218,7 @@ under the old configuration is restarted with the new environment before its
 next prompt. Threads that followed the override are moved to the new model when
 it is switched, and return to their harness's default model when the override is
 cleared. Claude Code needs an endpoint that speaks the Anthropic Messages API;
-the other three use the OpenAI-compatible routes.
+all the others use the OpenAI-compatible routes.
 
 ## Interface language
 
@@ -235,9 +244,9 @@ Environment variables prefixed `AGENT_WEB_`, read from the environment or from a
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `AGENT_WEB_ROOT_DIR` | `~/agent-web-workspace` | Default working directory for new threads; the picker can choose any other |
-| `AGENT_WEB_DATA_DIR` | `~/.agent-web` | Thread registry, auth secret and the generated Pi model directory |
-| `AGENT_WEB_AGENTS` | all | Comma-separated kinds to expose, in order: `claude_code,codex,opencode,pi` |
-| `AGENT_WEB_CLAUDE_PATH` / `CODEX_PATH` / `OPENCODE_PATH` / `PI_PATH` | on `PATH` | Explicit harness binaries |
+| `AGENT_WEB_DATA_DIR` | `~/.agent-web` | Thread registry, auth secret, and the generated Pi model directory and DSH patch files |
+| `AGENT_WEB_AGENTS` | all | Comma-separated kinds to expose, in order: `claude_code,codex,opencode,pi,dsh` |
+| `AGENT_WEB_CLAUDE_PATH` / `CODEX_PATH` / `OPENCODE_PATH` / `PI_PATH` / `DSH_PATH` | on `PATH` | Explicit harness binaries |
 | `AGENT_WEB_CLAUDE_OAUTH_TOKEN` | unset | Token from `claude setup-token`, when there is no `claude login` |
 | `AGENT_WEB_IDLE_TIMEOUT_S` | `900` | Seconds before an idle harness process is stopped |
 | `AGENT_WEB_HOST` / `AGENT_WEB_PORT` | `127.0.0.1` / `8000` | Bind address |
@@ -334,6 +343,13 @@ is exactly where a permission prompt would be.
   command answered by id. A new thread pins pi's session id to its own; a
   reaped thread reopens the session file pi named with `--session`, and
   history is read straight from that file.
+- [backend/internal/agents/dsh](backend/internal/agents/dsh) — `dsh --profile sdk`,
+  one subprocess per live thread speaking newline-delimited JSON-RPC 2.0 over
+  stdio, with approvals and questions answered as JSON-RPC responses. A
+  throwaway `--profile acp` session probes the model list and reasoning levels,
+  because the SDK profile has no call that lists them. A reaped thread resumes
+  with `session/resume`; history is read from its zstd-compressed JSONL log
+  under `$DSH_HOME/sessions`.
 - [frontend/src/store/transcript.ts](frontend/src/store/transcript.ts) — folds
   live events and replayed history through one function, which is why a reload
   renders exactly what the stream did.
@@ -345,7 +361,7 @@ Three design decisions worth calling out:
    carries directory events for every thread at once.
 2. **One registry, not one per backend.** Each harness can list its own threads
    natively, but the directory only ever shows threads this UI created, so a
-   single shared registry replaces four near-identical implementations and
+   single shared registry replaces five near-identical implementations and
    makes the union list a sort rather than a merge.
 3. **A single-password gate instead of per-user identity**, and `cwd` validated
    as "absolute, exists, is a directory" rather than against a fixed set of
@@ -360,7 +376,15 @@ Three design decisions worth calling out:
   instead of a ring. Knob names are not translated either — a control says
   `bypassPermissions` because that is the word the CLI takes, and a word that
   reads the same in the UI and in `claude --help` is worth more than a pretty
-  one that reads the same on no harness at all.
+  one that reads the same on no harness at all. DeepSeek Harness cannot steer a
+  running turn and reports no cost, so neither control is drawn, and prompts
+  carry no images.
+- DeepSeek Harness has no cancel call in its SDK profile: interrupting a turn
+  closes the subprocess and its next prompt starts a fresh process that resumes
+  the session. Its model picker lists both `deepseek-official/*` models (which
+  need `DEEPSEEK_API_KEY` or a saved DSH model key) and `deepseek-account/*`
+  models; the profile's current default is `deepseek-official/deepseek-v4-flash`,
+  so pick an account model when only account sign-in is configured.
 - Pi has no tool approval of its own: `read`, `bash`, `edit` and `write` run
   with the backend's permissions the moment the model calls them, in the
   browser exactly as in a terminal, so a Pi thread never shows a permission

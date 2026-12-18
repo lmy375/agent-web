@@ -16,6 +16,7 @@ import (
 
 	"github.com/lmy375/agent-web/backend/internal/agents/claudecode"
 	"github.com/lmy375/agent-web/backend/internal/agents/codex"
+	"github.com/lmy375/agent-web/backend/internal/agents/dsh"
 	"github.com/lmy375/agent-web/backend/internal/agents/opencode"
 	"github.com/lmy375/agent-web/backend/internal/agents/pi"
 	"github.com/lmy375/agent-web/backend/internal/chat"
@@ -79,7 +80,7 @@ func main() {
 func buildBackends(cfg config.Config, deps chat.Deps) []chat.Backend {
 	wanted := cfg.Agents
 	if len(wanted) == 0 {
-		wanted = []string{string(protocol.KindClaudeCode), string(protocol.KindCodex), string(protocol.KindOpenCode), string(protocol.KindPi)}
+		wanted = []string{string(protocol.KindClaudeCode), string(protocol.KindCodex), string(protocol.KindOpenCode), string(protocol.KindPi), string(protocol.KindDSH)}
 	}
 	idle := time.Duration(cfg.IdleTimeoutS) * time.Second
 	backends := []chat.Backend{}
@@ -101,6 +102,10 @@ func buildBackends(cfg config.Config, deps chat.Deps) []chat.Backend {
 		case protocol.KindPi:
 			backends = append(backends, pi.New(pi.Options{
 				Bin: cfg.PiPath, DefaultCwd: cfg.RootDir, DataDir: cfg.DataDir, IdleTimeout: idle,
+			}, deps))
+		case protocol.KindDSH:
+			backends = append(backends, dsh.New(dsh.Options{
+				Bin: cfg.DSHPath, DefaultCwd: cfg.RootDir, DataDir: cfg.DataDir, IdleTimeout: idle,
 			}, deps))
 		default:
 			log.Fatalf("unknown agent kind %q in AGENT_WEB_AGENTS", kind)

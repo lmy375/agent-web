@@ -5,7 +5,9 @@
 为安装在同一台机器上的编程智能体提供的远程浏览器界面。
 目前支持 [Claude Code](https://docs.anthropic.com/en/docs/claude-code)、
 [Codex](https://developers.openai.com/codex/cli)、
-[OpenCode](https://opencode.ai) 和 [Pi](https://github.com/earendil-works/pi)——
+[OpenCode](https://opencode.ai)、
+[Pi](https://github.com/earendil-works/pi) 和
+[DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh)——
 不同的进程、不同的通信协议，统一到一个聊天界面。
 
 单用户，没有账号体系。运行在本机 localhost 或私有网络 / VPN 后面。
@@ -18,7 +20,8 @@
 │                      │  SSE   /api/events (directory)  │     ├── claudecode ── claude ────┼─► stream-json stdio
 └──────────────────────┘                                 │     ├── codex ─────── codex ────┼─► JSON-RPC stdio
                                                          │     ├── opencode ──── opencode ─┼─► HTTP + SSE
-                                                         │     └── pi ────────── pi ───────┼─► JSON lines stdio
+                                                         │     ├── pi ────────── pi ───────┼─► JSON lines stdio
+                                                         │     └── dsh ───────── dsh ──────┼─► JSON-RPC stdio
                                                          └──────────────────────────────────┘
 ```
 
@@ -26,7 +29,8 @@
 
 每个 harness 对"对话"都有自己的理解：Claude Code 每个会话是一个子进程，用按行分隔的 JSON 通信；
 Codex 是一个 `app-server` 通过 JSON-RPC 复用所有线程；OpenCode 是一个 HTTP 服务器，像调用普通 API 一样交互；
-Pi 同样每个会话一个子进程，每条命令按发送时的 id 得到应答。四者背后是相同的结构——
+Pi 同样每个会话一个子进程，每条命令按发送时的 id 得到应答；DeepSeek Harness 每个会话一个子进程，
+通过 stdio 传输按行分隔的 JSON-RPC 2.0。每个 harness 背后是相同的结构——
 一轮对话、流式输出的文本与推理、带结果的工具调用，以及智能体停下来向你提问的时刻。
 
 后端正是按这个结构建模，再把每个 harness 适配进来。结果是：切换智能体只会改变描述符提供的选项，
@@ -62,10 +66,13 @@ Pi 同样每个会话一个子进程，每条命令按发送时的 id 得到应�
 | Codex | `npm i -g @openai/codex` | `codex login` | `codex doctor` | 0.153.2 |
 | OpenCode | `npm i -g opencode-ai` | `opencode auth login` | `opencode models` | 1.18.31 |
 | Pi | `npm i -g @earendil-works/pi-coding-agent` | `pi`，然后 `/login` | `pi --list-models` | 0.85.1 |
+| DeepSeek Harness | `npm i -g @deepseek-ai/dsh` | 在 DSH 中登录 DeepSeek 账号，或设置 `DEEPSEEK_API_KEY` | `dsh --version` | 0.3.0-rc.3 |
 
 未安装或未登录的智能体仍会显示在界面中，呈置灰状态并注明原因——其他智能体照常可用。
 
-**适配时版本**指每个适配器编写并验证时所基于的版本。这四个 CLI 都没有发布稳定的通信协议：
+DeepSeek Harness 需要 Node.js `^24.22.3 || >=26.13.1`；上方的 Node 22 只用于构建前端。
+
+**适配时版本**指每个适配器编写并验证时所基于的版本。这些 CLI 都没有发布稳定的通信协议：
 命令行参数、JSON-RPC 通知名称和事件字段会随版本变化，而适配器直接读取它们。因此版本更新的 CLI
 通常仍能工作，只是会悄无声息地少掉某项具体功能（推理不再显示、工具卡片不再绘制），不会直接报错退出。
 升级后如果发现某项功能消失，请先怀疑对应类型的适配器；`AGENT_WEB_E2E=1 go test ./internal/server/ -v`
@@ -116,7 +123,8 @@ go run github.com/lmy375/agent-web/backend/cmd/agentweb@latest
 切换智能体时这一排会重新绘制，不会把对该智能体无意义的取值带过去。可调项沿用 harness 的叫法：
 Claude Code 提供 `permission-mode` 和 `effort`，Codex 分别提供 `approvalPolicy` 和 `sandbox`
 （因为 app-server 就是这么询问的），OpenCode 提供其配置中定义的 `agent` 列表，
-Pi 提供 `thinking`（即 `pi --thinking` 接受的等级）。每个选项默认采用该智能体上报的值，之后可以在输入框中修改。
+Pi 提供 `thinking`（即 `pi --thinking` 接受的等级），DeepSeek Harness 提供 `reasoning_effort`
+（即其配置上报的等级）。每个选项默认采用该智能体上报的值，之后可以在输入框中修改。
 
 工作目录是线程创建后唯一不能更改的选择，所以对话框会把这一点写清楚：输入路径，
 或点文件夹按钮浏览服务器所在的机器。停在哪个目录，线程就使用哪个目录。
@@ -141,9 +149,10 @@ Pi 提供 `thinking`（即 `pi --thinking` 接受的等级）。每个选项默�
 | Codex | 支持 | 支持 | `thread/start` 上的 `developerInstructions` / `baseInstructions` |
 | OpenCode | 支持 | 不支持 | 消息的 `system` 字段，与服务端自身的基线指令一起携带 |
 | Pi | 支持 | 支持 | `--append-system-prompt` / `--system-prompt` |
+| DeepSeek Harness | 支持 | 不支持 | 生成的 `--patch` 覆盖层设置系统提示条目的 `personaSuffix`，并保留其默认的 `personaPrefix` |
 
 线程在创建时取得当时的提示词，并一直沿用：**修改设置只影响之后创建的线程，不会影响正在进行的对话。**
-其中两个 harness 通过启动参数接收提示词，另一个在对话打开时接收，因此如果跟随之后的修改，
+各 harness 在进程启动或对话打开时读取提示词，因此如果跟随之后的修改，
 就会出现之前的轮次用一套指令、之后的轮次用另一套指令的情况。
 
 替换会替换整个提示词：harness 自身的指令包含如何使用工具的说明，取消这些说明会改变智能体的工作方式，
@@ -167,9 +176,9 @@ Pi 提供 `thinking`（即 `pi --thinking` 接受的等级）。每个选项默�
 | 变量 | 默认值 | 用途 |
 | --- | --- | --- |
 | `AGENT_WEB_ROOT_DIR` | `~/agent-web-workspace` | 新线程的默认工作目录；目录选择器可以另选 |
-| `AGENT_WEB_DATA_DIR` | `~/.agent-web` | 线程注册表和登录密钥 |
-| `AGENT_WEB_AGENTS` | 全部 | 要暴露的类型，按顺序用逗号分隔：`claude_code,codex,opencode,pi` |
-| `AGENT_WEB_CLAUDE_PATH` / `CODEX_PATH` / `OPENCODE_PATH` / `PI_PATH` | 从 `PATH` 查找 | 显式指定 harness 可执行文件 |
+| `AGENT_WEB_DATA_DIR` | `~/.agent-web` | 线程注册表、登录密钥，以及生成的 Pi 模型目录和 DSH 补丁文件 |
+| `AGENT_WEB_AGENTS` | 全部 | 要暴露的类型，按顺序用逗号分隔：`claude_code,codex,opencode,pi,dsh` |
+| `AGENT_WEB_CLAUDE_PATH` / `CODEX_PATH` / `OPENCODE_PATH` / `PI_PATH` / `DSH_PATH` | 从 `PATH` 查找 | 显式指定 harness 可执行文件 |
 | `AGENT_WEB_CLAUDE_OAUTH_TOKEN` | 未设置 | 来自 `claude setup-token` 的令牌，在没有 `claude login` 时使用 |
 | `AGENT_WEB_IDLE_TIMEOUT_S` | `900` | 空闲 harness 进程在多少秒后被停止 |
 | `AGENT_WEB_HOST` / `AGENT_WEB_PORT` | `127.0.0.1` / `8000` | 监听地址 |
@@ -246,6 +255,10 @@ httpOnly、SameSite=Lax 的 Cookie 中，它同时用于 REST 调用和 SSE 事�
 - [backend/internal/agents/pi](backend/internal/agents/pi)——`pi --mode rpc`，
   每个活跃线程一个子进程，两个方向每行一个 JSON 对象，每条命令按 id 应答。新线程把 pi 的会话 id
   固定为自己的 id；被回收的线程通过 `--session` 重新打开 pi 指定的会话文件，历史记录直接从该文件读取。
+- [backend/internal/agents/dsh](backend/internal/agents/dsh)——`dsh --profile sdk`，
+  每个活跃线程一个子进程，通过 stdio 传输按行分隔的 JSON-RPC 2.0，审批和问题以 JSON-RPC 响应作答。
+  由于 SDK profile 没有列出模型的调用，探针启动一次性的 `--profile acp` 会话读取模型列表和推理等级。
+  被回收的线程通过 `session/resume` 恢复；历史记录直接从 `$DSH_HOME/sessions` 下 zstd 压缩的 JSONL 日志读取。
 - [frontend/src/store/transcript.ts](frontend/src/store/transcript.ts)——用同一个函数折叠实时事件和回放历史，
   因此刷新页面后的渲染结果与实时事件流完全一致。
 
@@ -254,7 +267,7 @@ httpOnly、SameSite=Lax 的 Cookie 中，它同时用于 REST 调用和 SSE 事�
 1. **目录级事件流。** `thread_updated` 本可以只放在线程自己的事件流里，但那样浏览器侧边栏只能轮询，
    所以 `/api/events` 一次推送所有线程的目录事件。
 2. **一个注册表，而不是每个后端一个。** 每个 harness 都能原生列出自己的线程，但线程列表只显示
-   这个界面创建过的线程，所以一个共享注册表取代了四个几乎相同的实现，合并列表也变成一次排序，无需归并。
+   这个界面创建过的线程，所以一个共享注册表取代了五个几乎相同的实现，合并列表也变成一次排序，无需归并。
 3. **单密码校验代替逐用户身份**，`cwd` 只校验"是绝对路径、存在、是目录"，不限制在固定的项目根目录集合内。
 
 ## 注意事项与限制
@@ -263,6 +276,11 @@ httpOnly、SameSite=Lax 的 Cookie 中，它同时用于 REST 调用和 SSE 事�
   所以不会为它们绘制相应控件。OpenCode 没有推理强度选项，并且只上报 token 数量而不上报窗口大小，
   所以显示数字而不是圆环。可调项的名称也不翻译——某个控件写着 `bypassPermissions`，
   是因为 CLI 就是这么命名的，界面和 `claude --help` 用同一个词，比一个好看却和任何 harness 都对不上的词更有用。
+  DeepSeek Harness 不能在一轮进行中插入指令，也不上报费用，所以不会绘制这两个控件；它的消息也不携带图片。
+- DeepSeek Harness 的 SDK profile 没有取消调用：中断一轮会关闭子进程，下一条消息启动新进程并恢复该会话。
+  它的模型选择器同时列出 `deepseek-official/*` 模型（需要 `DEEPSEEK_API_KEY` 或 DSH 中保存的模型密钥）
+  和 `deepseek-account/*` 模型；配置上报的默认模型是 `deepseek-official/deepseek-v4-flash`，
+  只登录了账号时请选择账号模型。
 - Pi 自身没有工具审批：`read`、`bash`、`edit` 和 `write` 在模型调用时立刻以后端的权限执行，
   在浏览器里和在终端里一样，所以 Pi 线程不会出现权限卡片。Pi 所有者安装的扩展弹出的对话框
   （`select`、`confirm`、`input`、`editor`）会作为问题发送到浏览器。

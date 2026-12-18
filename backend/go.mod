@@ -11,6 +11,7 @@ require (
 require (
 	github.com/creack/pty v1.1.24
 	github.com/gorilla/websocket v1.5.3
+	github.com/klauspost/compress v1.21.0
 )
 
 require (

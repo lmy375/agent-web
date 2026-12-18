@@ -20,6 +20,7 @@ type Config struct {
 	CodexPath    string
 	OpenCodePath string
 	PiPath       string
+	DSHPath      string
 	// Long-lived token from `claude setup-token`, forwarded to the subprocess.
 	ClaudeOAuthToken string
 	// Seconds an idle harness process is kept before it is stopped; the next
@@ -50,6 +51,7 @@ func Load() Config {
 		CodexPath:        env("CODEX_PATH", ""),
 		OpenCodePath:     env("OPENCODE_PATH", ""),
 		PiPath:           env("PI_PATH", ""),
+		DSHPath:          env("DSH_PATH", ""),
 		ClaudeOAuthToken: env("CLAUDE_OAUTH_TOKEN", ""),
 		IdleTimeoutS:     envInt("IDLE_TIMEOUT_S", 900),
 		Agents:           envList("AGENTS", nil),

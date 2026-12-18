@@ -1,6 +1,7 @@
 import { Bot } from 'lucide-react'
 import claudeCodeIcon from '@/assets/agents/claude-code.svg'
 import codexIcon from '@/assets/agents/codex.svg'
+import dshIcon from '@/assets/agents/dsh.svg'
 import opencodeIcon from '@/assets/agents/opencode.svg'
 import piIcon from '@/assets/agents/pi.svg'
 import type { AgentKind } from '@/lib/protocol'
@@ -14,6 +15,7 @@ import { cn } from '@/lib/utils'
 const marks: Record<AgentKind, { src: string; label: string }> = {
   claude_code: { src: claudeCodeIcon, label: 'Claude Code' },
   codex: { src: codexIcon, label: 'Codex' },
+  dsh: { src: dshIcon, label: 'DeepSeek Harness' },
   opencode: { src: opencodeIcon, label: 'OpenCode' },
   pi: { src: piIcon, label: 'Pi' },
 }

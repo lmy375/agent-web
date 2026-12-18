@@ -13,6 +13,7 @@ const (
 	KindCodex      AgentKind = "codex"       // `codex app-server`, one process, many threads
 	KindOpenCode   AgentKind = "opencode"    // `opencode serve`, HTTP + SSE
 	KindPi         AgentKind = "pi"          // `pi --mode rpc`, one process per thread, JSON lines
+	KindDSH        AgentKind = "dsh"         // `dsh --profile sdk`, one process per thread, JSON-RPC lines; `--profile acp` for the model probe
 )
 
 // ThreadRunState is the directory row's live state. A dead harness process is
