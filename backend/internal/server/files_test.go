@@ -12,26 +12,24 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lmy375/agent-web/backend/internal/chat"
+	"github.com/lmy375/agent-web/agent-one"
+	"github.com/lmy375/agent-web/agent-one/fsx"
 	"github.com/lmy375/agent-web/backend/internal/config"
-	"github.com/lmy375/agent-web/backend/internal/fsx"
 	"github.com/lmy375/agent-web/backend/internal/server"
 )
 
-// newFileServer builds the HTTP shell without any agent backend: the file and
-// terminal routes do not need one.
+// newFileServer builds the HTTP shell over an empty-change shell service: the
+// file and terminal routes do not start any agent.
 func newFileServer(t *testing.T, work string) *httptest.Server {
 	t.Helper()
 	cfg := config.Config{
 		RootDir: work,
 		DataDir: t.TempDir(),
 	}
-	registry, err := chat.NewRegistry(filepath.Join(cfg.DataDir, "threads.db"))
+	svc, err := agentone.New(agentone.Config{RootDir: cfg.RootDir, DataDir: cfg.DataDir})
 	if err != nil {
-		t.Fatalf("open registry: %v", err)
+		t.Fatalf("open service: %v", err)
 	}
-	t.Cleanup(func() { _ = registry.Close() })
-	svc := chat.NewService(registry, chat.NewHub())
 	t.Cleanup(svc.Close)
 	ts := httptest.NewServer(server.New(cfg, svc))
 	t.Cleanup(ts.Close)

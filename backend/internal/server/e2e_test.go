@@ -14,11 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lmy375/agent-web/backend/internal/agents/claudecode"
-	"github.com/lmy375/agent-web/backend/internal/agents/pi"
-	"github.com/lmy375/agent-web/backend/internal/chat"
+	"github.com/lmy375/agent-web/agent-one"
 	"github.com/lmy375/agent-web/backend/internal/config"
-	"github.com/lmy375/agent-web/backend/internal/protocol"
 	"github.com/lmy375/agent-web/backend/internal/server"
 )
 
@@ -30,7 +27,7 @@ func TestClaudeCodeTurn(t *testing.T) {
 		t.Skip("set AGENT_WEB_E2E=1 to run the live harness test")
 	}
 	work := t.TempDir()
-	roundTrip(t, newHarness(t, work, claudeCode), protocol.KindClaudeCode, work)
+	roundTrip(t, newHarness(t, work, agentone.KindClaudeCode), agentone.KindClaudeCode, work)
 }
 
 // TestPiTurn is the same round trip through a real `pi --mode rpc` subprocess.
@@ -39,19 +36,17 @@ func TestPiTurn(t *testing.T) {
 		t.Skip("set AGENT_WEB_E2E=1 to run the live harness test")
 	}
 	work := t.TempDir()
-	roundTrip(t, newHarness(t, work, func(work string, deps chat.Deps) chat.Backend {
-		return pi.New(pi.Options{DefaultCwd: work, IdleTimeout: 15 * time.Minute}, deps)
-	}), protocol.KindPi, work)
+	roundTrip(t, newHarness(t, work, agentone.KindPi), agentone.KindPi, work)
 }
 
 // roundTrip is one turn against whichever harness the server was built with:
 // the descriptor is usable, a thread is created, the stream is opened before
 // the prompt, and the settled transcript agrees with what was streamed.
-func roundTrip(t *testing.T, http *harness, kind protocol.AgentKind, work string) {
+func roundTrip(t *testing.T, http *harness, kind agentone.AgentKind, work string) {
 	t.Helper()
 
 	// A descriptor has to arrive before anything else can be rendered.
-	var agents []protocol.AgentDescriptor
+	var agents []agentone.AgentDescriptor
 	http.get(t, "/api/agents", &agents)
 	if len(agents) != 1 || agents[0].Kind != kind {
 		t.Fatalf("expected one %s descriptor, got %+v", kind, agents)
@@ -63,9 +58,9 @@ func roundTrip(t *testing.T, http *harness, kind protocol.AgentKind, work string
 		t.Fatal("the probe returned no models")
 	}
 
-	var thread protocol.ThreadSummary
+	var thread agentone.ThreadSummary
 	http.post(t, "/api/threads", map[string]any{"agent_kind": kind, "cwd": work}, &thread)
-	if thread.Cwd == "" || thread.RunState != protocol.StateIdle {
+	if thread.Cwd == "" || thread.RunState != agentone.StateIdle {
 		t.Fatalf("unexpected new thread: %+v", thread)
 	}
 
@@ -91,11 +86,11 @@ func roundTrip(t *testing.T, http *harness, kind protocol.AgentKind, work string
 			seen[frame.kind] = true
 			switch frame.kind {
 			case "text_delta":
-				var delta protocol.TextDeltaEvent
+				var delta agentone.TextDeltaEvent
 				decode(t, frame.data, &delta)
 				text.WriteString(delta.Text)
 			case "error":
-				var failure protocol.ErrorEvent
+				var failure agentone.ErrorEvent
 				decode(t, frame.data, &failure)
 				t.Fatalf("stream error %s: %s", failure.Code, failure.Message)
 			}
@@ -137,8 +132,8 @@ func TestClaudeCodeLocalCommandHistory(t *testing.T) {
 		t.Skip("set AGENT_WEB_E2E=1 to run the live harness test")
 	}
 	work := t.TempDir()
-	http := newHarness(t, work, claudeCode)
-	var thread protocol.ThreadSummary
+	http := newHarness(t, work, agentone.KindClaudeCode)
+	var thread agentone.ThreadSummary
 	http.post(t, "/api/threads", map[string]any{"agent_kind": "claude_code", "cwd": work}, &thread)
 	path := "/api/threads/" + thread.ThreadID
 	events := http.stream(t, path+"/events")
@@ -161,7 +156,7 @@ stream:
 			switch frame.kind {
 			case "assistant_message":
 				var message struct {
-					Blocks []protocol.TextBlock `json:"blocks"`
+					Blocks []agentone.TextBlock `json:"blocks"`
 				}
 				decode(t, frame.data, &message)
 				for _, block := range message.Blocks {
@@ -182,7 +177,7 @@ stream:
 		Entries []struct {
 			Type      string               `json:"type"`
 			MessageID string               `json:"message_id"`
-			Blocks    []protocol.TextBlock `json:"blocks"`
+			Blocks    []agentone.TextBlock `json:"blocks"`
 		} `json:"entries"`
 	}
 	// The CLI can flush its JSONL shortly after announcing turn_finished.
@@ -212,23 +207,17 @@ stream:
 
 type harness struct{ server *httptest.Server }
 
-func claudeCode(work string, deps chat.Deps) chat.Backend {
-	return claudecode.New(claudecode.Options{DefaultCwd: work, IdleTimeout: 15 * time.Minute}, deps)
-}
-
-// newHarness serves the whole stack over one backend, built by the caller so
-// each live test names the harness it drives.
-func newHarness(t *testing.T, work string, backend func(work string, deps chat.Deps) chat.Backend) *harness {
+// newHarness serves the whole stack over one built-in agent kind.
+func newHarness(t *testing.T, work string, kind agentone.AgentKind) *harness {
 	t.Helper()
 	cfg := config.Config{RootDir: work, DataDir: filepath.Join(work, "state"), IdleTimeoutS: 900}
-	registry, err := chat.NewRegistry(filepath.Join(cfg.DataDir, "threads.db"))
+	svc, err := agentone.New(agentone.Config{
+		RootDir: cfg.RootDir, DataDir: cfg.DataDir,
+		IdleTimeout: 15 * time.Minute, Agents: []agentone.AgentKind{kind},
+	})
 	if err != nil {
-		t.Fatalf("open registry: %v", err)
+		t.Fatalf("open service: %v", err)
 	}
-	t.Cleanup(func() { _ = registry.Close() })
-	hub := chat.NewHub()
-	deps := chat.Deps{Publish: hub.Publish, Registry: registry}
-	svc := chat.NewService(registry, hub, backend(work, deps))
 	t.Cleanup(svc.Close)
 	ts := httptest.NewServer(server.New(cfg, svc))
 	t.Cleanup(ts.Close)

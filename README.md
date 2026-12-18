@@ -312,38 +312,74 @@ messages.** Events that arrive before the fetches can only be duplicates, which
 the client drops by id. The other order loses whatever lands in the gap — which
 is exactly where a permission prompt would be.
 
+## agent-one SDK, CLI and ACP bridge
+
+All harness adapters, the thread service, the protocol types and the Hub live
+in the standalone Go module [agent-one](agent-one). The web backend imports
+only `github.com/lmy375/agent-web/agent-one`; adding an agent means adding a
+backend under `agent-one/agents/` and one case in `agentone.New`, with no
+change to the HTTP shell.
+
+The module also builds the `agent-one` command:
+
+```bash
+cd agent-one && go build -o agent-one ./cmd/agent-one
+```
+
+| Command | Purpose |
+| --- | --- |
+| `agent-one agents [--json]` | List built-in agents and whether each can start a session |
+| `agent-one sessions [--json] [--limit N]` | List sessions in the shared thread registry across all agents |
+| `agent-one show <thread-id> [--json]` | Show one session's detail and transcript |
+| `agent-one new --agent KIND [--cwd DIR] [--model MODEL] [--set k=v]... [--prompt TEXT] [--json]` | Create a session for any agent; with `--prompt` stream events until the turn ends (`--json` emits one SDK event per line) |
+| `agent-one acp [--agent KIND]` | Serve the ACP bridge over stdio |
+
+The CLI reads `AGENT_ONE_*` environment variables first and falls back to
+`AGENT_WEB_*`, with the same defaults, so it sees the same sessions and harness
+paths as the web server.
+
+`agent-one acp` speaks the Agent Client Protocol (JSON-RPC 2.0, one JSON
+message per line on stdio): `initialize`, `session/new`, `session/load`,
+`session/resume`, `session/list`, `session/prompt`, `session/cancel` and
+`session/set_config_option`, plus `session/update` notifications and
+`session/request_permission` prompts. `--agent` chooses the default kind;
+clients can select one per session with `_meta: {"agent-one": {"agent":
+"codex"}}` on `session/new`. Model choices and agent settings are exposed as
+`configOptions`. `mcpServers` on `session/new` must be empty because harness
+MCP servers are configured by the harness itself.
+
 ## How it works
 
-- [backend/internal/protocol](backend/internal/protocol) — the shared vocabulary.
+- [agent-one/protocol](agent-one/protocol) — the shared vocabulary.
   Closed enums with a comment on each member naming the native value it maps to;
   22 server events; 5 client commands; 3 interaction kinds.
-- [backend/internal/chat](backend/internal/chat) — `Service` dispatches by kind
+- [agent-one/chat](agent-one/chat) — `Service` dispatches by kind
   and is the single place kind-neutral policy lives. `Registry` is the SQLite
   database of threads this UI created, so the directory never lists a session
   someone started in a terminal, and of the one row of workspace settings;
   `ThreadRecord` is both the row and the mapped model, and the schema is
   migrated on every start. `Hub` fans events out to per-thread and directory
   subscribers.
-- [backend/internal/agents/claudecode](backend/internal/agents/claudecode) —
+- [agent-one/agents/claudecode](agent-one/agents/claudecode) —
   `claude --print --input-format stream-json` plus the control channel
   multiplexed onto the same pipes (`initialize`, `interrupt`, `set_model`,
   `get_context_usage`, and the CLI's `can_use_tool` prompts). One subprocess per
   live thread, reaped when idle, resumed with `--resume`. `--thinking-display
   summarized` is what makes reasoning arrive with text in it.
-- [backend/internal/agents/codex](backend/internal/agents/codex) — one
+- [agent-one/agents/codex](agent-one/agents/codex) — one
   `codex app-server` for every thread, JSON-RPC over stdio, notifications routed
   by `threadId` and approvals answered as JSON-RPC responses. Started with
   `-c model_reasoning_summary=detailed`, without which the server streams no
   reasoning at all.
-- [backend/internal/agents/opencode](backend/internal/agents/opencode) — a
+- [agent-one/agents/opencode](agent-one/agents/opencode) — a
   hosted `opencode serve`, one SSE subscription for all threads, `?directory=`
   scoping each call to its thread's project.
-- [backend/internal/agents/pi](backend/internal/agents/pi) — `pi --mode rpc`,
+- [agent-one/agents/pi](agent-one/agents/pi) — `pi --mode rpc`,
   one subprocess per live thread, one JSON object per line each way, every
   command answered by id. A new thread pins pi's session id to its own; a
   reaped thread reopens the session file pi named with `--session`, and
   history is read straight from that file.
-- [backend/internal/agents/dsh](backend/internal/agents/dsh) — `dsh --profile sdk`,
+- [agent-one/agents/dsh](agent-one/agents/dsh) — `dsh --profile sdk`,
   one subprocess per live thread speaking newline-delimited JSON-RPC 2.0 over
   stdio, with approvals and questions answered as JSON-RPC responses. A
   throwaway `--profile acp` session probes the model list and reasoning levels,

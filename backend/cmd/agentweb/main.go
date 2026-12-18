@@ -9,19 +9,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
-	"github.com/lmy375/agent-web/backend/internal/agents/claudecode"
-	"github.com/lmy375/agent-web/backend/internal/agents/codex"
-	"github.com/lmy375/agent-web/backend/internal/agents/dsh"
-	"github.com/lmy375/agent-web/backend/internal/agents/opencode"
-	"github.com/lmy375/agent-web/backend/internal/agents/pi"
-	"github.com/lmy375/agent-web/backend/internal/chat"
+	"github.com/lmy375/agent-web/agent-one"
 	"github.com/lmy375/agent-web/backend/internal/config"
-	"github.com/lmy375/agent-web/backend/internal/protocol"
 	"github.com/lmy375/agent-web/backend/internal/server"
 )
 
@@ -39,16 +33,21 @@ func main() {
 		log.Fatalf("refusing to bind %s with no AGENT_WEB_PASSWORD set; use a loopback host or AGENT_WEB_ALLOW_NO_AUTH=true", cfg.Host)
 	}
 
-	registry, err := chat.NewRegistry(filepath.Join(cfg.DataDir, "threads.db"))
+	svc, err := agentone.New(agentone.Config{
+		RootDir:          cfg.RootDir,
+		DataDir:          cfg.DataDir,
+		IdleTimeout:      time.Duration(cfg.IdleTimeoutS) * time.Second,
+		ClaudePath:       cfg.ClaudePath,
+		CodexPath:        cfg.CodexPath,
+		OpenCodePath:     cfg.OpenCodePath,
+		PiPath:           cfg.PiPath,
+		DSHPath:          cfg.DSHPath,
+		ClaudeOAuthToken: cfg.ClaudeOAuthToken,
+		Agents:           agentKinds(cfg.Agents),
+	})
 	if err != nil {
-		log.Fatalf("cannot open thread database: %v", err)
+		log.Fatalf("cannot open agent service: %v", err)
 	}
-	// Declared before the service's own defer so it closes last: stopping a
-	// backend still touches the directory.
-	defer func() { _ = registry.Close() }()
-	hub := chat.NewHub()
-	deps := chat.Deps{Publish: hub.Publish, Registry: registry}
-	svc := chat.NewService(registry, hub, buildBackends(cfg, deps)...)
 	defer svc.Close()
 
 	address := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
@@ -60,7 +59,11 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("agent-web listening on http://%s (agents: %s)", address, cfg.Agents)
+		agents := "all"
+		if len(cfg.Agents) > 0 {
+			agents = strings.Join(cfg.Agents, ",")
+		}
+		log.Printf("agent-web listening on http://%s (agents: %s)", address, agents)
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("server failed: %v", err)
 		}
@@ -75,41 +78,13 @@ func main() {
 	_ = httpServer.Shutdown(shutdownCtx)
 }
 
-// buildBackends constructs the enabled kinds in the configured order; an empty
-// AGENT_WEB_AGENTS means all of them.
-func buildBackends(cfg config.Config, deps chat.Deps) []chat.Backend {
-	wanted := cfg.Agents
-	if len(wanted) == 0 {
-		wanted = []string{string(protocol.KindClaudeCode), string(protocol.KindCodex), string(protocol.KindOpenCode), string(protocol.KindPi), string(protocol.KindDSH)}
+func agentKinds(names []string) []agentone.AgentKind {
+	if len(names) == 0 {
+		return nil
 	}
-	idle := time.Duration(cfg.IdleTimeoutS) * time.Second
-	backends := []chat.Backend{}
-	for _, kind := range wanted {
-		switch protocol.AgentKind(kind) {
-		case protocol.KindClaudeCode:
-			backends = append(backends, claudecode.New(claudecode.Options{
-				Bin: cfg.ClaudePath, DefaultCwd: cfg.RootDir,
-				OAuthToken: cfg.ClaudeOAuthToken, IdleTimeout: idle,
-			}, deps))
-		case protocol.KindCodex:
-			backends = append(backends, codex.New(codex.Options{
-				Bin: cfg.CodexPath, DefaultCwd: cfg.RootDir, IdleTimeout: idle,
-			}, deps))
-		case protocol.KindOpenCode:
-			backends = append(backends, opencode.New(opencode.Options{
-				Bin: cfg.OpenCodePath, DefaultCwd: cfg.RootDir, IdleTimeout: idle,
-			}, deps))
-		case protocol.KindPi:
-			backends = append(backends, pi.New(pi.Options{
-				Bin: cfg.PiPath, DefaultCwd: cfg.RootDir, DataDir: cfg.DataDir, IdleTimeout: idle,
-			}, deps))
-		case protocol.KindDSH:
-			backends = append(backends, dsh.New(dsh.Options{
-				Bin: cfg.DSHPath, DefaultCwd: cfg.RootDir, DataDir: cfg.DataDir, IdleTimeout: idle,
-			}, deps))
-		default:
-			log.Fatalf("unknown agent kind %q in AGENT_WEB_AGENTS", kind)
-		}
+	kinds := make([]agentone.AgentKind, len(names))
+	for i, name := range names {
+		kinds[i] = agentone.AgentKind(name)
 	}
-	return backends
+	return kinds
 }

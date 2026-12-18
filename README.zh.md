@@ -235,27 +235,58 @@ httpOnly、SameSite=Lax 的 Cookie 中，它同时用于 REST 调用和 SSE 事�
 **请按这个顺序连接：先打开 `/events`，再 GET 详情，最后 GET 消息。** 在请求返回之前到达的事件
 只可能是重复事件，客户端按 id 丢弃。反过来则会丢失落在间隙里的事件——而权限请求恰恰可能出现在那里。
 
+## agent-one SDK、命令行工具与 ACP 桥接
+
+所有 harness 适配器、线程服务、协议类型和 Hub 都放在独立的 Go 模块
+[agent-one](agent-one) 中。网页后端只导入 `github.com/lmy375/agent-web/agent-one`；
+新增一种 agent 只需在 `agent-one/agents/` 下添加后端，并在 `agentone.New` 中增加一个分支，
+HTTP 层无需改动。
+
+该模块同时构建 `agent-one` 命令行工具：
+
+```bash
+cd agent-one && go build -o agent-one ./cmd/agent-one
+```
+
+| 命令 | 用途 |
+| --- | --- |
+| `agent-one agents [--json]` | 列出内置 agent 以及每种能否启动会话 |
+| `agent-one sessions [--json] [--limit N]` | 列出共享线程注册表中的所有会话 |
+| `agent-one show <thread-id> [--json]` | 查看单个会话的详情和对话记录 |
+| `agent-one new --agent KIND [--cwd DIR] [--model MODEL] [--set k=v]... [--prompt TEXT] [--json]` | 以任意 agent 创建会话；带 `--prompt` 时持续输出事件直到本轮结束（`--json` 每行输出一个 SDK 事件） |
+| `agent-one acp [--agent KIND]` | 通过 stdio 提供 ACP 桥接 |
+
+命令行工具优先读取 `AGENT_ONE_*` 环境变量，未设置时回退到 `AGENT_WEB_*`，默认值保持一致，
+因此它看到的会话和 harness 路径与网页服务器相同。
+
+`agent-one acp` 实现 Agent Client Protocol（JSON-RPC 2.0，stdio 上每行一条 JSON 消息）：
+`initialize`、`session/new`、`session/load`、`session/resume`、`session/list`、`session/prompt`、
+`session/cancel` 和 `session/set_config_option`，并发送 `session/update` 通知和
+`session/request_permission` 权限请求。`--agent` 指定默认类型；客户端可以在 `session/new` 的
+`_meta: {"agent-one": {"agent": "codex"}}` 中为单个会话选择类型。模型选项和 agent 设置通过
+`configOptions` 暴露。`session/new` 中的 `mcpServers` 必须为空，因为 MCP 服务器由各 harness 自行配置。
+
 ## 工作原理
 
-- [backend/internal/protocol](backend/internal/protocol)——共享词汇表。
+- [agent-one/protocol](agent-one/protocol)——共享词汇表。
   有闭合枚举，每个成员都有注释说明它对应的原生值；22 种服务端事件；5 种客户端命令；3 种交互类型。
-- [backend/internal/chat](backend/internal/chat)——`Service` 按类型分发，是所有类型无关策略的唯一所在。
+- [agent-one/chat](agent-one/chat)——`Service` 按类型分发，是所有类型无关策略的唯一所在。
   `Registry` 是 SQLite 数据库，保存这个界面创建过的线程（因此线程列表从不显示别人在终端里启动的会话），
   以及一行工作区设置；`ThreadRecord` 既是数据行也是映射后的模型，数据库结构每次启动都会迁移。
   `Hub` 把事件分发给按线程和按目录订阅的客户端。
-- [backend/internal/agents/claudecode](backend/internal/agents/claudecode)——
+- [agent-one/agents/claudecode](agent-one/agents/claudecode)——
   `claude --print --input-format stream-json`，控制通道复用在同一组管道上（`initialize`、`interrupt`、
   `set_model`、`get_context_usage` 以及 CLI 的 `can_use_tool` 请求）。每个活跃线程一个子进程，
   空闲时回收，恢复时使用 `--resume`。`--thinking-display summarized` 让推理内容携带文本一起到达。
-- [backend/internal/agents/codex](backend/internal/agents/codex)——所有线程共用一个
+- [agent-one/agents/codex](agent-one/agents/codex)——所有线程共用一个
   `codex app-server`，通过 stdio 传输 JSON-RPC，通知按 `threadId` 路由，审批以 JSON-RPC 响应作答。
   启动时传入 `-c model_reasoning_summary=detailed`，否则服务端完全不会输出推理内容。
-- [backend/internal/agents/opencode](backend/internal/agents/opencode)——自己托管一个
+- [agent-one/agents/opencode](agent-one/agents/opencode)——自己托管一个
   `opencode serve`，所有线程共用一个 SSE 订阅，每个调用通过 `?directory=` 限定到线程所在的项目。
-- [backend/internal/agents/pi](backend/internal/agents/pi)——`pi --mode rpc`，
+- [agent-one/agents/pi](agent-one/agents/pi)——`pi --mode rpc`，
   每个活跃线程一个子进程，两个方向每行一个 JSON 对象，每条命令按 id 应答。新线程把 pi 的会话 id
   固定为自己的 id；被回收的线程通过 `--session` 重新打开 pi 指定的会话文件，历史记录直接从该文件读取。
-- [backend/internal/agents/dsh](backend/internal/agents/dsh)——`dsh --profile sdk`，
+- [agent-one/agents/dsh](agent-one/agents/dsh)——`dsh --profile sdk`，
   每个活跃线程一个子进程，通过 stdio 传输按行分隔的 JSON-RPC 2.0，审批和问题以 JSON-RPC 响应作答。
   由于 SDK profile 没有列出模型的调用，探针启动一次性的 `--profile acp` 会话读取模型列表和推理等级。
   被回收的线程通过 `session/resume` 恢复；历史记录直接从 `$DSH_HOME/sessions` 下 zstd 压缩的 JSONL 日志读取。

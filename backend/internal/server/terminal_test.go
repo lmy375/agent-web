@@ -5,13 +5,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/lmy375/agent-web/backend/internal/chat"
+	"github.com/lmy375/agent-web/agent-one"
 	"github.com/lmy375/agent-web/backend/internal/config"
 	"github.com/lmy375/agent-web/backend/internal/server"
 )
@@ -56,12 +55,10 @@ func TestTerminalRequiresAuthWhenPasswordSet(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
 	work := t.TempDir()
 	cfg := config.Config{RootDir: work, DataDir: t.TempDir(), Password: "secret", AuthTTLS: 60}
-	registry, err := chat.NewRegistry(filepath.Join(cfg.DataDir, "threads.db"))
+	svc, err := agentone.New(agentone.Config{RootDir: cfg.RootDir, DataDir: cfg.DataDir})
 	if err != nil {
-		t.Fatalf("open registry: %v", err)
+		t.Fatalf("open service: %v", err)
 	}
-	t.Cleanup(func() { _ = registry.Close() })
-	svc := chat.NewService(registry, chat.NewHub())
 	t.Cleanup(svc.Close)
 	ts := httptest.NewServer(server.New(cfg, svc))
 	t.Cleanup(ts.Close)
