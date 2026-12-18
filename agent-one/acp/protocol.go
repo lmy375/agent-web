@@ -96,25 +96,6 @@ type resourceContents struct {
 	Blob     string `json:"blob,omitempty"`
 }
 
-type toolCallContent struct {
-	Type       string        `json:"type"`
-	Content    *contentBlock `json:"content,omitempty"`
-	Path       string        `json:"path,omitempty"`
-	OldText    *string       `json:"oldText,omitempty"`
-	NewText    string        `json:"newText,omitempty"`
-	TerminalID string        `json:"terminalId,omitempty"`
-}
-
-type toolCallUpdate struct {
-	ToolCallID string            `json:"toolCallId"`
-	Title      string            `json:"title,omitempty"`
-	Kind       string            `json:"kind,omitempty"`
-	Status     string            `json:"status,omitempty"`
-	Content    []toolCallContent `json:"content,omitempty"`
-	RawInput   json.RawMessage   `json:"rawInput,omitempty"`
-	RawOutput  json.RawMessage   `json:"rawOutput,omitempty"`
-}
-
 type permissionOption struct {
 	OptionID string `json:"optionId"`
 	Name     string `json:"name"`
@@ -122,9 +103,9 @@ type permissionOption struct {
 }
 
 type requestPermissionParams struct {
-	SessionID string             `json:"sessionId"`
-	ToolCall  toolCallUpdate     `json:"toolCall"`
-	Options   []permissionOption `json:"options"`
+	SessionID string                         `json:"sessionId"`
+	ToolCall  agentone.ToolCallUpdatePayload `json:"toolCall"`
+	Options   []permissionOption             `json:"options"`
 }
 
 type permissionOutcome struct {
@@ -177,12 +158,6 @@ type loadSessionParams struct {
 
 type loadSessionResult struct {
 	ConfigOptions []configOption `json:"configOptions,omitempty"`
-}
-
-type resumeSessionParams struct {
-	SessionID  string            `json:"sessionId"`
-	Cwd        string            `json:"cwd"`
-	McpServers []json.RawMessage `json:"mcpServers"`
 }
 
 type listSessionsParams struct {
@@ -240,6 +215,10 @@ type availableCommand struct {
 // custom _agent-one/event notifications.
 
 const extensionEventMethod = "_agent-one/event"
+
+// sessionTimeFormat is the millisecond-precision UTC timestamp ACP session
+// info expects.
+const sessionTimeFormat = "2006-01-02T15:04:05.000Z07:00"
 
 var extensionEventTypes = []string{
 	"thread_updated",

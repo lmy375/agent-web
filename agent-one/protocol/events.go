@@ -225,8 +225,6 @@ type AgentMessageChunkEvent struct {
 	Meta    *Meta         `json:"_meta,omitempty"`
 }
 
-func (e AgentMessageChunkEvent) Text() string { return e.Content.Text }
-
 func AgentMessageChunk(threadID, messageID string, index int, text string, parent *string) AgentMessageChunkEvent {
 	return AgentMessageChunkEvent{
 		EventBase: newBase("agent_message_chunk", threadID),
@@ -246,8 +244,6 @@ type AgentThoughtChunkEvent struct {
 	Content UpdateContent `json:"content"`
 	Meta    *Meta         `json:"_meta,omitempty"`
 }
-
-func (e AgentThoughtChunkEvent) Text() string { return e.Content.Text }
 
 func AgentThoughtChunk(threadID, messageID string, index int, text string, parent *string) AgentThoughtChunkEvent {
 	return AgentThoughtChunkEvent{

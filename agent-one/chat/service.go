@@ -310,6 +310,29 @@ func (s *Service) Transcript(ctx context.Context, threadID, before string, limit
 	return page, nil
 }
 
+// TranscriptAll reads every page of a thread's settled transcript and returns
+// it in chronological order.
+func (s *Service) TranscriptAll(ctx context.Context, threadID string) ([]protocol.TranscriptEntry, error) {
+	var pages []protocol.TranscriptPage
+	before := ""
+	for {
+		page, err := s.Transcript(ctx, threadID, before, 200)
+		if err != nil {
+			return nil, err
+		}
+		pages = append(pages, page)
+		if page.NextCursor == nil || *page.NextCursor == "" || *page.NextCursor == before {
+			break
+		}
+		before = *page.NextCursor
+	}
+	var entries []protocol.TranscriptEntry
+	for i := len(pages) - 1; i >= 0; i-- {
+		entries = append(entries, pages[i].Entries...)
+	}
+	return entries, nil
+}
+
 // Handle is the one place a command is matched: kind-neutral policy here, the
 // harness call in the backend.
 func (s *Service) Handle(ctx context.Context, threadID string, cmd protocol.ClientCommand) error {

@@ -1,5 +1,5 @@
 /**
- * The wire protocol, mirrored from backend/internal/protocol. Nothing here is
+ * The wire protocol, mirrored from agent-one/protocol. Nothing here is
  * specific to an agent: the client renders whatever a descriptor offers, so a
  * check on `agent_kind` anywhere outside the identity chip is a defect.
  */

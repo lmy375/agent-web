@@ -224,19 +224,10 @@ func (s *session) handleThreadUpdated(updated agentone.ThreadUpdatedEvent) {
 	}
 	s.mu.Lock()
 	changed := *summary.Title != s.lastTitle
-	if changed {
-		s.lastTitle = *summary.Title
-	}
 	s.mu.Unlock()
-	if !changed {
-		return
+	if changed {
+		s.sendSessionInfo(summary)
 	}
-	title := *summary.Title
-	s.bridge.notify(s.threadID, sessionInfoUpdate{
-		SessionUpdate: "session_info_update",
-		Title:         &title,
-		UpdatedAt:     summary.UpdatedAt.UTC().Format("2006-01-02T15:04:05.000Z07:00"),
-	})
 }
 
 func (t *turn) finish(stopReason string, err error) {

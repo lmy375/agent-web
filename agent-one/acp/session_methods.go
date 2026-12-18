@@ -87,22 +87,30 @@ func findDescriptor(descriptors []agentone.AgentDescriptor, kind agentone.AgentK
 	return agentone.AgentDescriptor{}, false
 }
 
-func (b *bridge) handleLoadSession(ctx context.Context, raw json.RawMessage) (any, func(), *rpcError) {
+func (b *bridge) existingSession(raw json.RawMessage) (agentone.ThreadDetail, *session, *rpcError) {
 	var params loadSessionParams
 	if err := json.Unmarshal(raw, &params); err != nil {
-		return nil, nil, invalidParams(err)
+		return agentone.ThreadDetail{}, nil, invalidParams(err)
 	}
 	if len(params.McpServers) > 0 {
-		return nil, nil, &rpcError{Code: codeInvalidParams, Message: "mcpServers are not supported by agent-one; configure MCP servers in the underlying agent"}
+		return agentone.ThreadDetail{}, nil, &rpcError{Code: codeInvalidParams, Message: "mcpServers are not supported by agent-one; configure MCP servers in the underlying agent"}
 	}
 	detail, err := b.svc.GetThread(params.SessionID)
 	if err != nil {
-		return nil, nil, rpcErrorFrom(err)
+		return agentone.ThreadDetail{}, nil, rpcErrorFrom(err)
 	}
 	if err := checkSessionCwd(detail.Summary.Cwd, params.Cwd); err != nil {
-		return nil, nil, rpcErrorFrom(err)
+		return agentone.ThreadDetail{}, nil, rpcErrorFrom(err)
 	}
 	s := b.attachSession(detail.Summary.ThreadID, detail.Summary.AgentKind, detail.Summary.Cwd)
+	return detail, s, nil
+}
+
+func (b *bridge) handleLoadSession(ctx context.Context, raw json.RawMessage) (any, func(), *rpcError) {
+	detail, s, rpcErr := b.existingSession(raw)
+	if rpcErr != nil {
+		return nil, nil, rpcErr
+	}
 	if err := s.replayTranscript(ctx); err != nil {
 		return nil, nil, rpcErrorFrom(err)
 	}
@@ -114,22 +122,10 @@ func (b *bridge) handleLoadSession(ctx context.Context, raw json.RawMessage) (an
 	return loadSessionResult{ConfigOptions: configOptions}, nil, nil
 }
 
-func (b *bridge) handleResumeSession(ctx context.Context, raw json.RawMessage) (any, func(), *rpcError) {
-	var params resumeSessionParams
-	if err := json.Unmarshal(raw, &params); err != nil {
-		return nil, nil, invalidParams(err)
+func (b *bridge) handleResumeSession(raw json.RawMessage) (any, func(), *rpcError) {
+	if _, _, rpcErr := b.existingSession(raw); rpcErr != nil {
+		return nil, nil, rpcErr
 	}
-	if len(params.McpServers) > 0 {
-		return nil, nil, &rpcError{Code: codeInvalidParams, Message: "mcpServers are not supported by agent-one; configure MCP servers in the underlying agent"}
-	}
-	detail, err := b.svc.GetThread(params.SessionID)
-	if err != nil {
-		return nil, nil, rpcErrorFrom(err)
-	}
-	if err := checkSessionCwd(detail.Summary.Cwd, params.Cwd); err != nil {
-		return nil, nil, rpcErrorFrom(err)
-	}
-	b.attachSession(detail.Summary.ThreadID, detail.Summary.AgentKind, detail.Summary.Cwd)
 	return struct{}{}, nil, nil
 }
 
@@ -147,7 +143,7 @@ func checkSessionCwd(stored, requested string) error {
 	return nil
 }
 
-func (b *bridge) handleListSessions(ctx context.Context, raw json.RawMessage) (any, func(), *rpcError) {
+func (b *bridge) handleListSessions(raw json.RawMessage) (any, func(), *rpcError) {
 	var params listSessionsParams
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &params); err != nil {
@@ -175,7 +171,7 @@ func (b *bridge) handleListSessions(ctx context.Context, raw json.RawMessage) (a
 			SessionID: summary.ThreadID,
 			Cwd:       summary.Cwd,
 			Title:     summary.Title,
-			UpdatedAt: summary.UpdatedAt.UTC().Format("2006-01-02T15:04:05.000Z07:00"),
+			UpdatedAt: summary.UpdatedAt.UTC().Format(sessionTimeFormat),
 		})
 	}
 	return listSessionsResult{NextCursor: list.NextCursor, Sessions: sessions}, nil, nil

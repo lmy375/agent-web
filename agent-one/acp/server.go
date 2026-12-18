@@ -133,9 +133,9 @@ func (b *bridge) dispatch(ctx context.Context, method string, raw json.RawMessag
 	case "session/load":
 		return b.handleLoadSession(ctx, raw)
 	case "session/resume":
-		return b.handleResumeSession(ctx, raw)
+		return b.handleResumeSession(raw)
 	case "session/list":
-		return b.handleListSessions(ctx, raw)
+		return b.handleListSessions(raw)
 	case "session/prompt":
 		return b.handlePrompt(ctx, raw)
 	case "session/set_config_option":
@@ -275,19 +275,21 @@ func (b *bridge) writeMessage(message any) {
 	}
 }
 
-type responseMessage struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id"`
-	Result  json.RawMessage `json:"result,omitempty"`
-	Error   *rpcError       `json:"error,omitempty"`
-}
-
 func (b *bridge) writeResponse(id, result json.RawMessage) {
-	b.writeMessage(responseMessage{JSONRPC: "2.0", ID: id, Result: result})
+	b.writeMessage(rpcMessage{JSONRPC: "2.0", ID: id, Result: result})
 }
 
 func (b *bridge) writeErrorResponse(id json.RawMessage, rpcErr *rpcError) {
-	b.writeMessage(responseMessage{JSONRPC: "2.0", ID: id, Error: rpcErr})
+	b.writeMessage(rpcMessage{JSONRPC: "2.0", ID: id, Error: rpcErr})
+}
+
+func (b *bridge) writeNotification(method string, params any) {
+	raw, err := json.Marshal(params)
+	if err != nil {
+		log.Printf("agent-one acp: encode %s params failed: %v", method, err)
+		return
+	}
+	b.writeMessage(rpcMessage{JSONRPC: "2.0", Method: method, Params: raw})
 }
 
 func (b *bridge) notify(sessionID string, update any) {
@@ -296,11 +298,7 @@ func (b *bridge) notify(sessionID string, update any) {
 		log.Printf("agent-one acp: encode update failed: %v", err)
 		return
 	}
-	b.writeMessage(struct {
-		JSONRPC string             `json:"jsonrpc"`
-		Method  string             `json:"method"`
-		Params  updateNotification `json:"params"`
-	}{JSONRPC: "2.0", Method: "session/update", Params: updateNotification{SessionID: sessionID, Update: raw}})
+	b.writeNotification("session/update", updateNotification{SessionID: sessionID, Update: raw})
 }
 
 // notifyEvent serializes an agent-one session update event directly as ACP's
@@ -334,11 +332,7 @@ func (b *bridge) notifyExtension(sessionID string, event agentone.ServerEvent) {
 		log.Printf("agent-one acp: encode extension event failed: %v", err)
 		return
 	}
-	b.writeMessage(struct {
-		JSONRPC string                `json:"jsonrpc"`
-		Method  string                `json:"method"`
-		Params  extensionNotification `json:"params"`
-	}{JSONRPC: "2.0", Method: extensionEventMethod, Params: extensionNotification{SessionID: sessionID, Event: payload}})
+	b.writeNotification(extensionEventMethod, extensionNotification{SessionID: sessionID, Event: payload})
 }
 
 func idKey(raw json.RawMessage) string {

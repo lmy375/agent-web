@@ -65,9 +65,9 @@ func testSession(t *testing.T) (*session, *[]protocol.ServerEvent, *lineSink) {
 
 // startTurn puts the session where prompt leaves it once pi accepted the
 // prompt, without a process to talk to.
-func startTurn(s *session, clientMessageID string) {
+func startTurn(s *session) {
 	s.Mu.Lock()
-	s.Turn, s.Running, s.echoed = clientMessageID, true, false
+	s.Turn, s.Running, s.echoed = "01JBXQ8G7M4K2P9R3T5V7W9Y1Z", true, false
 	s.State = protocol.StateRunning
 	s.contextWindow = 272000
 	s.Mu.Unlock()
@@ -97,7 +97,7 @@ func find[T protocol.ServerEvent](t *testing.T, events []protocol.ServerEvent) T
 // steer as a later one; only the first is the owner's local echo.
 func TestOwnerPromptIsClaimedOnceAndSteersAreNot(t *testing.T) {
 	s, published, _ := testSession(t)
-	startTurn(s, "01JBXQ8G7M4K2P9R3T5V7W9Y1Z")
+	startTurn(s)
 
 	s.onEvent("agent_start", json.RawMessage(`{"type":"agent_start"}`))
 	s.onEvent("message_end", json.RawMessage(`{"type":"message_end","message":{"role":"user","content":"hello","timestamp":1000}}`))
@@ -140,7 +140,7 @@ func TestUnpromptedTurnIsBracketed(t *testing.T) {
 // usage.
 func TestAssistantStreamAssembly(t *testing.T) {
 	s, published, _ := testSession(t)
-	startTurn(s, "01JBXQ8G7M4K2P9R3T5V7W9Y1Z")
+	startTurn(s)
 
 	s.onEvent("message_start", json.RawMessage(`{"type":"message_start","message":{"role":"assistant","content":[],"timestamp":5000}}`))
 	s.onEvent("message_update", json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"Let me look."}}`))
@@ -193,7 +193,7 @@ func TestAssistantStreamAssembly(t *testing.T) {
 // pi streams a tool's cumulative output; the client wants what changed.
 func TestToolOutputSnapshotsBecomeDeltas(t *testing.T) {
 	s, published, _ := testSession(t)
-	startTurn(s, "01JBXQ8G7M4K2P9R3T5V7W9Y1Z")
+	startTurn(s)
 
 	update := func(text string) json.RawMessage {
 		return json.RawMessage(`{"type":"tool_execution_update","toolCallId":"call_1","toolName":"bash","partialResult":{"content":[{"type":"text","text":"` + text + `"}]}}`)
@@ -224,7 +224,7 @@ func TestToolOutputSnapshotsBecomeDeltas(t *testing.T) {
 func TestTurnEndClassification(t *testing.T) {
 	t.Run("an error stop reason fails the turn", func(t *testing.T) {
 		s, published, _ := testSession(t)
-		startTurn(s, "01JBXQ8G7M4K2P9R3T5V7W9Y1Z")
+		startTurn(s)
 		s.onEvent("message_end", json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[],"usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"total":0}},"stopReason":"error","errorMessage":"429 rate limit","timestamp":7000}}`))
 		s.onEvent("agent_settled", json.RawMessage(`{"type":"agent_settled"}`))
 
@@ -243,7 +243,7 @@ func TestTurnEndClassification(t *testing.T) {
 
 	t.Run("an interrupt ends the turn as interrupted without an error", func(t *testing.T) {
 		s, published, sink := testSession(t)
-		startTurn(s, "01JBXQ8G7M4K2P9R3T5V7W9Y1Z")
+		startTurn(s)
 		s.Mu.Lock()
 		s.Interrupted = true // what interrupt() records before asking pi to abort
 		s.Mu.Unlock()
@@ -266,7 +266,7 @@ func TestTurnEndClassification(t *testing.T) {
 
 	t.Run("a process dying mid-turn is fatal and cancels dialogs", func(t *testing.T) {
 		s, published, _ := testSession(t)
-		startTurn(s, "01JBXQ8G7M4K2P9R3T5V7W9Y1Z")
+		startTurn(s)
 		s.onUIRequest(json.RawMessage(`{"type":"extension_ui_request","id":"d1","method":"editor","title":"Edit the plan"}`))
 		s.onExit(errors.New("exit status 1: boom"))
 
@@ -288,7 +288,7 @@ func TestTurnEndClassification(t *testing.T) {
 // back to pi as extension_ui_response and the thread resumes running.
 func TestExtensionDialogRoundTrip(t *testing.T) {
 	s, published, sink := testSession(t)
-	startTurn(s, "01JBXQ8G7M4K2P9R3T5V7W9Y1Z")
+	startTurn(s)
 
 	s.onUIRequest(json.RawMessage(`{"type":"extension_ui_request","id":"d1","method":"confirm","title":"Dangerous!","message":"Allow rm -rf?"}`))
 	if s.RunState() != protocol.StateWaitingInput {

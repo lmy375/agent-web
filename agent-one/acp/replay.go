@@ -35,28 +35,17 @@ func (s *session) sendSessionInfo(summary agentone.ThreadSummary) {
 	s.bridge.notify(s.threadID, sessionInfoUpdate{
 		SessionUpdate: "session_info_update",
 		Title:         &title,
-		UpdatedAt:     summary.UpdatedAt.UTC().Format("2006-01-02T15:04:05.000Z07:00"),
+		UpdatedAt:     summary.UpdatedAt.UTC().Format(sessionTimeFormat),
 	})
 }
 
 func (s *session) replayTranscript(ctx context.Context) error {
-	var pages []agentone.TranscriptPage
-	before := ""
-	for {
-		page, err := s.bridge.svc.Transcript(ctx, s.threadID, before, 200)
-		if err != nil {
-			return err
-		}
-		pages = append(pages, page)
-		if page.NextCursor == nil || *page.NextCursor == "" || *page.NextCursor == before {
-			break
-		}
-		before = *page.NextCursor
+	entries, err := s.bridge.svc.TranscriptAll(ctx, s.threadID)
+	if err != nil {
+		return err
 	}
-	for i := len(pages) - 1; i >= 0; i-- {
-		for _, entry := range pages[i].Entries {
-			s.replayEntry(entry)
-		}
+	for _, entry := range entries {
+		s.replayEntry(entry)
 	}
 	return nil
 }
@@ -64,9 +53,7 @@ func (s *session) replayTranscript(ctx context.Context) error {
 func (s *session) replayEntry(entry agentone.TranscriptEntry) {
 	switch e := entry.(type) {
 	case agentone.UserMessageEvent:
-		for _, chunk := range agentone.UserMessageChunks(s.threadID, e.MessageID, e.Blocks, e.ClientMessageID, e.ParentToolUseID) {
-			s.bridge.notifyEvent(s.threadID, chunk)
-		}
+		s.emitUserMessage(e)
 	case agentone.AssistantMessageEvent:
 		s.expandAssistantBlocks(e.MessageID, e.Blocks, e.ParentToolUseID, nil)
 	case agentone.ToolResultEvent:

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -112,7 +111,7 @@ func runShow(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
-	transcript, err := loadTranscript(ctx, svc, threadID)
+	transcript, err := svc.TranscriptAll(ctx, threadID)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
@@ -137,27 +136,6 @@ func runShow(args []string, stdout, stderr io.Writer) int {
 		printTranscriptEntry(stdout, entry)
 	}
 	return 0
-}
-
-func loadTranscript(ctx context.Context, svc *agentone.Service, threadID string) ([]agentone.TranscriptEntry, error) {
-	var pages []agentone.TranscriptPage
-	cursor := ""
-	for {
-		page, err := svc.Transcript(ctx, threadID, cursor, 200)
-		if err != nil {
-			return nil, err
-		}
-		pages = append(pages, page)
-		if page.NextCursor == nil || *page.NextCursor == "" || *page.NextCursor == cursor {
-			break
-		}
-		cursor = *page.NextCursor
-	}
-	var entries []agentone.TranscriptEntry
-	for i := len(pages) - 1; i >= 0; i-- {
-		entries = append(entries, pages[i].Entries...)
-	}
-	return entries, nil
 }
 
 func printTranscriptEntry(w io.Writer, entry agentone.TranscriptEntry) {

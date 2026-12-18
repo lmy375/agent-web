@@ -157,7 +157,7 @@ func (b *Backend) acpProbe(ctx context.Context, cwd string, args, env []string) 
 			return map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}
 		})
 	}
-	finish := func(sessionID string, failure error) ([]acpConfigOption, error) {
+	finish := func(sessionID string, failure error) error {
 		if sessionID != "" {
 			_, _ = call("session/close", map[string]any{"sessionId": sessionID}, 10*time.Second)
 		}
@@ -167,7 +167,7 @@ func (b *Backend) acpProbe(ctx context.Context, cwd string, args, env []string) 
 			// disk space and never touch the owner's sessions.
 			_ = removeSessionState(sessionID)
 		}
-		return nil, failure
+		return failure
 	}
 
 	if _, err := call("initialize", map[string]any{
@@ -175,20 +175,20 @@ func (b *Backend) acpProbe(ctx context.Context, cwd string, args, env []string) 
 		"clientCapabilities": map[string]any{},
 		"clientInfo":         map[string]any{"name": "agent-web", "version": "1"},
 	}, startupTimeout); err != nil {
-		return finish("", fmt.Errorf("dsh did not answer initialize: %w", err))
+		return nil, finish("", fmt.Errorf("dsh did not answer initialize: %w", err))
 	}
 	raw, err := call("session/new", map[string]any{"cwd": cwd, "mcpServers": []any{}}, startupTimeout)
 	if err != nil {
-		return finish("", fmt.Errorf("dsh did not answer session/new: %w", err))
+		return nil, finish("", fmt.Errorf("dsh did not answer session/new: %w", err))
 	}
 	var created struct {
 		SessionID     string            `json:"sessionId"`
 		ConfigOptions []acpConfigOption `json:"configOptions"`
 	}
 	if err := json.Unmarshal(raw, &created); err != nil {
-		return finish("", fmt.Errorf("dsh returned a session this build cannot read: %w", err))
+		return nil, finish("", fmt.Errorf("dsh returned a session this build cannot read: %w", err))
 	}
-	if _, err := finish(created.SessionID, nil); err != nil {
+	if err := finish(created.SessionID, nil); err != nil {
 		return nil, err
 	}
 	return created.ConfigOptions, nil

@@ -11,7 +11,7 @@ import (
 )
 
 type interactionPlan struct {
-	toolCall  toolCallUpdate
+	toolCall  agentone.ToolCallUpdatePayload
 	options   []permissionOption
 	decisions map[string]agentone.InteractionDecision
 }
@@ -100,11 +100,11 @@ func permissionPlan(request agentone.InteractionRequest, payload agentone.Permis
 		title = "Permission request"
 	}
 	plan := interactionPlan{
-		toolCall: toolCallUpdate{
+		toolCall: agentone.ToolCallUpdatePayload{
 			ToolCallID: toolCallID,
-			Title:      title,
+			Title:      &title,
 			Kind:       agentone.ACPToolKind(payload.ToolKind),
-			Status:     "pending",
+			Status:     agentone.ToolCallPending,
 			RawInput:   rawJSONObject(payload.ToolInput),
 		},
 		decisions: map[string]agentone.InteractionDecision{},
@@ -130,14 +130,14 @@ func permissionPlan(request agentone.InteractionRequest, payload agentone.Permis
 }
 
 func planPlan(request agentone.InteractionRequest, payload agentone.PlanPayload) interactionPlan {
-	block := contentBlock{Type: "text", Text: payload.PlanMarkdown}
+	block := agentone.UpdateContent{Type: "text", Text: payload.PlanMarkdown}
 	return interactionPlan{
-		toolCall: toolCallUpdate{
+		toolCall: agentone.ToolCallUpdatePayload{
 			ToolCallID: request.RequestID,
-			Title:      "Approve plan",
+			Title:      agentone.Ptr("Approve plan"),
 			Kind:       "switch_mode",
-			Status:     "pending",
-			Content:    []toolCallContent{{Type: "content", Content: &block}},
+			Status:     agentone.ToolCallPending,
+			Content:    []agentone.ToolCallContent{{Type: "content", Content: &block}},
 		},
 		options: []permissionOption{
 			{OptionID: "approve", Name: "Approve plan", Kind: "allow_once"},
@@ -168,14 +168,14 @@ func questionPlan(request agentone.InteractionRequest, payload agentone.Question
 			details.WriteString(*option.Description)
 		}
 	}
-	block := contentBlock{Type: "text", Text: details.String()}
+	block := agentone.UpdateContent{Type: "text", Text: details.String()}
 	plan := interactionPlan{
-		toolCall: toolCallUpdate{
+		toolCall: agentone.ToolCallUpdatePayload{
 			ToolCallID: request.RequestID,
-			Title:      question.Prompt,
+			Title:      &question.Prompt,
 			Kind:       "other",
-			Status:     "pending",
-			Content:    []toolCallContent{{Type: "content", Content: &block}},
+			Status:     agentone.ToolCallPending,
+			Content:    []agentone.ToolCallContent{{Type: "content", Content: &block}},
 		},
 		decisions: map[string]agentone.InteractionDecision{},
 	}
