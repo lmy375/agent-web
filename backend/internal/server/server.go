@@ -26,11 +26,12 @@ type Server struct {
 	cfg     config.Config
 	svc     *chat.Service
 	auth    *Authenticator
+	system  *systemCollector
 	handler http.Handler
 }
 
 func New(cfg config.Config, svc *chat.Service) *Server {
-	s := &Server{cfg: cfg, svc: svc, auth: NewAuthenticator(cfg.Password, cfg.DataDir, cfg.AuthTTLS)}
+	s := &Server{cfg: cfg, svc: svc, auth: NewAuthenticator(cfg.Password, cfg.DataDir, cfg.AuthTTLS), system: &systemCollector{}}
 	s.handler = s.routes()
 	return s
 }
@@ -49,6 +50,7 @@ func (s *Server) routes() http.Handler {
 	api.HandleFunc("PUT /api/settings", s.putSettings)
 	api.HandleFunc("POST /api/models/fetch", s.fetchModels)
 	api.HandleFunc("GET /api/agents", s.listAgents)
+	api.HandleFunc("GET /api/system", s.systemInfo)
 	api.HandleFunc("GET /api/fs/dirs", s.listDirs)
 	api.HandleFunc("GET /api/events", s.directoryEvents)
 

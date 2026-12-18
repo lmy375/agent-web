@@ -25,6 +25,57 @@ export interface FileListing { path: string; entries: FileEntry[] }
 export interface TextFile { path: string; content: string; size: number; modified_at: string }
 export interface BrowserProbe { url: string; embeddable: boolean; reason?: string }
 
+export interface SystemHost {
+  hostname: string
+  os: string
+  version: string
+  kernel: string
+  arch: string
+  uptime_seconds: number
+}
+
+export interface SystemCPU {
+  model: string
+  physical_cores: number
+  logical_cores: number
+  usage_percent: number
+  per_core: number[]
+}
+
+export interface SystemMemory {
+  total_bytes: number
+  used_bytes: number
+  available_bytes: number
+  swap_total_bytes: number
+  swap_used_bytes: number
+}
+
+export interface SystemDisk {
+  mount: string
+  device: string
+  filesystem: string
+  total_bytes: number
+  used_bytes: number
+  free_bytes: number
+  used_percent: number
+}
+
+export interface SystemGPU {
+  name: string
+  vendor?: string
+  cores?: number
+  memory_total_bytes?: number
+  driver?: string
+}
+
+export interface SystemInfo {
+  host: SystemHost
+  cpu: SystemCPU
+  memory: SystemMemory
+  disks: SystemDisk[]
+  gpus: SystemGPU[]
+}
+
 export type OptionPlacement = 'reasoning'
 export type ImageMediaType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'
 

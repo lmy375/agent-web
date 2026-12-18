@@ -4,7 +4,7 @@ import { PanelRightOpen } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from './ui/button'
 
-/** The way back to the files, terminal and browser panel once it has been closed. */
+/** The way back to the side panel once it has been closed. */
 export function PanelToggle({ className }: { className?: string }) {
   const { t } = useI18n()
   const { open, toggle } = usePanel()

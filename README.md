@@ -56,11 +56,13 @@ works: the same transcript, the same permission card, the same composer.
 - Slash-command autocomplete and `@` file search, both from the server
 - Pick a working directory per thread: type a path, or browse the machine from
   the folder button beside it
-- A right-hand files, terminal and browser panel rooted at the active thread's
-  directory: a lazy file tree with upload, download, folder creation, deletion
-  and text editing, a PTY-backed shell over WebSocket with resizing and
-  restart, and an iframe browser for local HTML files, localhost servers and
-  public pages that explains when a site refuses framing
+- A right-hand files, terminal, browser and system panel: the file tree is
+  rooted at the active thread's directory with upload, download, folder creation,
+  deletion and text editing, the PTY-backed shell runs over WebSocket with
+  resizing and restart, the iframe browser opens local HTML files, localhost
+  servers and public pages and explains when a site refuses framing, and the
+  system dashboard shows live OS, CPU, memory, disk and GPU information for the
+  machine running the server
 - Idle harness processes are stopped and transparently resumed on the next prompt
 - Optional single-password login covering the REST API and the event streams
 
@@ -285,6 +287,7 @@ way (VPN, SSH tunnel, authenticating reverse proxy).
 | GET / PUT | `/api/settings` | Interface language, the workspace system prompt and the model endpoint |
 | POST | `/api/models/fetch` | List models from an OpenAI-compatible `base_url` and `api_key` without saving them |
 | GET | `/api/agents` | One descriptor per agent: capabilities, models, commands, defaults, its install command, why it is unavailable |
+| GET | `/api/system` | Live host overview: OS, CPU, memory, disks and GPUs |
 | GET | `/api/fs/dirs` | Sub-directories of `?path=`, for the work-directory picker |
 | GET | `/api/files/tree` | One directory of the file browser at `?path=` |
 | GET / PUT | `/api/files/content` | Read or save a UTF-8 text file under the edit size cap |
