@@ -1,5 +1,10 @@
 package protocol
 
+import (
+	"net/url"
+	"strings"
+)
+
 // Locale is the language the browser UI speaks. It is stored on the server so
 // the choice follows the owner to every browser they open the app in. Empty is
 // an install nobody has chosen a language for yet, which is what leaves the
@@ -37,16 +42,75 @@ type SystemPrompt struct {
 	Mode SystemPromptMode `json:"mode"`
 }
 
+// ModelConfig is the owner's own model endpoint. BaseURL speaks the OpenAI
+// wire format (usually ending in /v1) and is also the address GET /models is
+// read from; APIKey may be empty for local endpoints. An empty BaseURL and
+// Model means no override, and every harness keeps its own configured default.
+type ModelConfig struct {
+	BaseURL string `json:"base_url"`
+	APIKey  string `json:"api_key"`
+	Model   string `json:"model"`
+}
+
+// Active reports whether this configuration replaces the harnesses' own model.
+func (c ModelConfig) Active() bool { return c.BaseURL != "" && c.Model != "" }
+
+// Clean trims what an owner can accidentally type around the values. The
+// trailing slash of a base URL is dropped so joining a path never doubles it.
+func (c ModelConfig) Clean() ModelConfig {
+	return ModelConfig{
+		BaseURL: strings.TrimRight(strings.TrimSpace(c.BaseURL), "/"),
+		APIKey:  strings.TrimSpace(c.APIKey),
+		Model:   strings.TrimSpace(c.Model),
+	}
+}
+
+// Credential is the API key, or a placeholder for endpoints that want an
+// Authorization header while ignoring its value; several CLIs refuse to talk
+// to a provider that has no key at all.
+func (c ModelConfig) Credential() string {
+	if c.APIKey != "" {
+		return c.APIKey
+	}
+	return "agent-web"
+}
+
+// Fingerprint identifies a configuration for runtime caches and for deciding
+// whether a live harness process was started with it. Empty when inactive.
+func (c ModelConfig) Fingerprint() string {
+	if !c.Active() {
+		return ""
+	}
+	return c.BaseURL + "\x00" + c.APIKey + "\x00" + c.Model
+}
+
+// ValidBaseURL reports whether raw is an absolute http(s) URL.
+func ValidBaseURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+func (c ModelConfig) validate() error {
+	if (c.BaseURL == "") != (c.Model == "") {
+		return Errorf(CodeSettingsInvalid, "a model configuration needs both a base URL and a model")
+	}
+	if c.BaseURL != "" && !ValidBaseURL(c.BaseURL) {
+		return Errorf(CodeSettingsInvalid, "model base URL must be an http(s) URL")
+	}
+	return nil
+}
+
 // WorkspaceSettings is what is true of the whole workspace rather than of one
-// thread: the language the UI speaks, and the system prompt every thread
-// created from now on is given.
+// thread: the language the UI speaks, the system prompt every thread created
+// from now on is given, and the model endpoint every harness is pointed at.
 type WorkspaceSettings struct {
 	Locale       Locale       `json:"locale"`
 	SystemPrompt SystemPrompt `json:"system_prompt"`
+	Model        ModelConfig  `json:"model"`
 }
 
 // DefaultSettings is what an install that has never been configured reads as:
-// no prompt, and no language chosen.
+// no prompt, no model override, and no language chosen.
 func DefaultSettings() WorkspaceSettings {
 	return WorkspaceSettings{SystemPrompt: SystemPrompt{Mode: SystemPromptAppend}}
 }
@@ -64,6 +128,9 @@ func (s WorkspaceSettings) Validate() error {
 	}
 	if len(s.SystemPrompt.Text) > maxSystemPromptBytes {
 		return Errorf(CodeSettingsInvalid, "a system prompt is at most %d bytes", maxSystemPromptBytes)
+	}
+	if err := s.Model.validate(); err != nil {
+		return err
 	}
 	return nil
 }

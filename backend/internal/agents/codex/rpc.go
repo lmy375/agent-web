@@ -7,10 +7,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/lmy375/agent-web/backend/internal/agents/harness"
+	"github.com/lmy375/agent-web/backend/internal/protocol"
 )
 
 const (
@@ -49,16 +51,40 @@ type rpcHandlers struct {
 // client is one `codex app-server` process.
 type client struct {
 	*harness.Process
+	// exited closes after OnExit has finished, so stop can wait until the
+	// backend has forgotten the process before a replacement starts.
+	exited chan struct{}
 }
 
-func dial(bin, cwd string, h rpcHandlers) (*client, error) {
+// stop ends the process and waits for its exit bookkeeping to finish.
+func (c *client) stop() {
+	c.Stop()
+	<-c.exited
+}
+
+func dial(bin, cwd string, cfg protocol.ModelConfig, h rpcHandlers) (*client, error) {
 	// Ask for summarized reasoning: the app-server otherwise streams none at
 	// all and the UI has nothing to show. Claude's --thinking-display is the
 	// same ask, and there is no per-turn knob for it.
+	args := []string{"app-server", "-c", "model_reasoning_summary=detailed"}
+	var env []string
+	if cfg.Active() {
+		// --config overrides the owner's config.toml provider so Codex talks to
+		// the configured endpoint whatever model_provider it names there.
+		args = append(args,
+			"-c", `model_provider="agent_web"`,
+			"-c", `model_providers.agent_web.name="agent-web"`,
+			"-c", "model_providers.agent_web.base_url="+strconv.Quote(cfg.BaseURL),
+			"-c", `model_providers.agent_web.env_key="OPENAI_API_KEY"`,
+			"-c", `model_providers.agent_web.wire_api="responses"`,
+			"-c", "model="+strconv.Quote(cfg.Model),
+		)
+		env = append(env, "OPENAI_API_KEY="+cfg.Credential(), "OPENAI_BASE_URL="+cfg.BaseURL)
+	}
+	exited := make(chan struct{})
 	proc, err := harness.Start(harness.Spec{
 		Name: "codex app-server", Bin: bin,
-		Args: []string{"app-server", "-c", "model_reasoning_summary=detailed"},
-		Cwd:  cwd, MaxLineBytes: maxLineBytes,
+		Args: args, Cwd: cwd, Env: env, MaxLineBytes: maxLineBytes,
 	}, harness.Handlers{
 		OnLine: func(p *harness.Process, line json.RawMessage) {
 			var msg message
@@ -79,12 +105,15 @@ func dial(bin, cwd string, h rpcHandlers) (*client, error) {
 				}
 			}
 		},
-		OnExit: h.onExit,
+		OnExit: func(err error) {
+			h.onExit(err)
+			close(exited)
+		},
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &client{Process: proc}, nil
+	return &client{Process: proc, exited: exited}, nil
 }
 
 func (c *client) notify(method string, params any) error {

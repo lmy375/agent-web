@@ -29,6 +29,7 @@ const (
 	CodeFileNotText           ErrorCode = "file_not_text"
 	CodeFileTooLarge          ErrorCode = "file_too_large"
 	CodeSettingsInvalid       ErrorCode = "settings_invalid"
+	CodeModelFetchFailed      ErrorCode = "model_fetch_failed"
 	CodeBadRequest            ErrorCode = "bad_request"
 	CodeUnauthorized          ErrorCode = "unauthorized"
 	CodeInternal              ErrorCode = "internal"
@@ -54,6 +55,7 @@ var httpStatus = map[ErrorCode]int{
 	CodeFileNotText:           http.StatusUnprocessableEntity,
 	CodeFileTooLarge:          http.StatusRequestEntityTooLarge,
 	CodeSettingsInvalid:       http.StatusUnprocessableEntity,
+	CodeModelFetchFailed:      http.StatusBadGateway,
 	CodeBadRequest:            http.StatusBadRequest,
 	CodeUnauthorized:          http.StatusUnauthorized,
 	CodeInternal:              http.StatusInternalServerError,

@@ -16,10 +16,11 @@ import (
 // mutex guards the state those events are derived from.
 type session struct {
 	harness.Live[process]
-	launcher func(rec chat.ThreadRecord, resume bool) launch
+	launcher func(rec chat.ThreadRecord, resume bool, cfg protocol.ModelConfig) launch
 	// selectedModel turns the model an init message reports into the value the
 	// picker offers for it.
 	selectedModel func(reported, current string) string
+	modelConfig   func() protocol.ModelConfig
 
 	pending map[string]*pending
 	// turnUsage is each assistant message's accounting keyed by message id.
@@ -34,6 +35,10 @@ type session struct {
 	// effort the live process was launched with; changing it needs a restart
 	// because it is a CLI flag rather than a control request.
 	launchedEffort string
+	// launchedModel is the fingerprint of the model configuration the live
+	// process was launched with; changing it needs a restart too, because the
+	// endpoint arrives through the process environment.
+	launchedModel string
 
 	// Per-message stream assembly: which content block index is what.
 	messageID  string
@@ -44,11 +49,15 @@ type session struct {
 	assembled map[string][]protocol.ContentBlock
 }
 
-func newSession(threadID string, deps chat.Deps, launcher func(chat.ThreadRecord, bool) launch, selectedModel func(string, string) string) *session {
+func newSession(threadID string, deps chat.Deps, launcher func(chat.ThreadRecord, bool, protocol.ModelConfig) launch, selectedModel func(string, string) string, modelConfig func() protocol.ModelConfig) *session {
+	if modelConfig == nil {
+		modelConfig = func() protocol.ModelConfig { return protocol.ModelConfig{} }
+	}
 	return &session{
 		Live:            harness.NewLive[process](threadID, deps),
 		launcher:        launcher,
 		selectedModel:   selectedModel,
+		modelConfig:     modelConfig,
 		pending:         map[string]*pending{},
 		blockTools:      map[int]string{},
 		turnUsage:       map[string]protocol.Usage{},
@@ -109,30 +118,33 @@ func (s *session) spent() protocol.Usage {
 // --- lifecycle ---
 
 // ensureRunning starts the subprocess if there is none, or restarts it when the
-// effort flag it was launched with no longer matches the thread's options.
+// effort flag or the model configuration it was launched with no longer matches.
 func (s *session) ensureRunning(ctx context.Context, rec chat.ThreadRecord) error {
+	cfg := s.modelConfig()
+	wantedModel := cfg.Fingerprint()
 	s.Mu.Lock()
-	live, launched := s.Proc, s.launchedEffort
+	live, launched, launchedModel := s.Proc, s.launchedEffort, s.launchedModel
 	s.Mu.Unlock()
 
 	wanted := rec.Options.Setting("effort")
-	if live != nil && launched == wanted {
+	if live != nil && launched == wanted && launchedModel == wantedModel {
 		return nil
 	}
 	if live != nil {
-		// Effort is a CLI flag, so changing it means a new process. The
+		// Effort is a CLI flag and the model configuration arrives as
+		// environment variables, so either change means a new process. The
 		// conversation is resumed from the transcript; nothing is lost.
 		s.StopProcess((*process).Stop)
 	}
-	return s.startProcess(ctx, rec)
+	return s.startProcess(ctx, rec, cfg)
 }
 
-func (s *session) startProcess(ctx context.Context, rec chat.ThreadRecord) error {
+func (s *session) startProcess(ctx context.Context, rec chat.ThreadRecord, cfg protocol.ModelConfig) error {
 	s.SetState(protocol.StateStarting)
 	// The task set belongs to the process that reported it, and the new one
 	// starts carrying nothing.
 	s.setBackgroundTasks(nil)
-	proc, err := start(s.launcher(rec, rec.NativeID != ""), handlers{
+	proc, err := start(s.launcher(rec, rec.NativeID != "", cfg), handlers{
 		onMessage:        s.onMessage,
 		onControlRequest: s.onControlRequest,
 		onExit:           s.onExit,
@@ -145,6 +157,7 @@ func (s *session) startProcess(ctx context.Context, rec chat.ThreadRecord) error
 	s.Mu.Lock()
 	s.Proc = proc
 	s.launchedEffort = rec.Options.Setting("effort")
+	s.launchedModel = cfg.Fingerprint()
 	s.Mu.Unlock()
 
 	if _, err := proc.control(ctx, initializeRequest(true), initializeTimeout); err != nil {
@@ -302,7 +315,7 @@ func (s *session) applyOptions(ctx context.Context, rec chat.ThreadRecord) error
 	if proc == nil {
 		return nil
 	}
-	if rec.Options.Model != nil {
+	if rec.Options.Model != nil && !s.modelConfig().Active() {
 		if _, err := proc.control(ctx, map[string]any{"subtype": "set_model", "model": *rec.Options.Model}, controlTimeout); err != nil {
 			return protocol.Errorf(protocol.CodeOptionInvalid, "cannot set model: %v", err)
 		}
@@ -664,11 +677,16 @@ func (s *session) onSystem(raw json.RawMessage) {
 	case "init":
 		// The CLI is the authority on the session id and on which model and
 		// mode it actually came up with; the row follows it, not the reverse.
+		// The model configuration is read before the transaction, which holds
+		// the registry's only connection.
+		cfg := s.modelConfig()
 		s.Deps.Registry.Update(s.ThreadID, func(rec *chat.ThreadRecord) {
 			if env.SessionID != "" {
 				rec.NativeID = env.SessionID
 			}
-			if env.Model != "" {
+			if cfg.Active() {
+				rec.Options.Model = protocol.Ptr(cfg.Model)
+			} else if env.Model != "" {
 				current := ""
 				if rec.Options.Model != nil {
 					current = *rec.Options.Model

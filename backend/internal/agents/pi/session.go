@@ -25,7 +25,12 @@ type pending struct {
 // deps, because republishing a row reads the run state back.
 type session struct {
 	harness.Live[process]
-	launcher func(rec chat.ThreadRecord, resume bool) launch
+	launcher    func(rec chat.ThreadRecord, resume bool, cfg protocol.ModelConfig) (launch, error)
+	modelConfig func() protocol.ModelConfig
+	// launchedModel is the fingerprint of the model configuration the live
+	// process was launched with; changing it needs a fresh process because the
+	// endpoint arrives through the process environment.
+	launchedModel string
 
 	pending map[string]*pending
 	// echoed says the owner's prompt has already come back from pi as the
@@ -48,13 +53,17 @@ type session struct {
 	toolOutput map[string]string
 }
 
-func newSession(threadID string, deps chat.Deps, launcher func(chat.ThreadRecord, bool) launch) *session {
+func newSession(threadID string, deps chat.Deps, launcher func(chat.ThreadRecord, bool, protocol.ModelConfig) (launch, error), modelConfig func() protocol.ModelConfig) *session {
+	if modelConfig == nil {
+		modelConfig = func() protocol.ModelConfig { return protocol.ModelConfig{} }
+	}
 	return &session{
-		Live:       harness.NewLive[process](threadID, deps),
-		launcher:   launcher,
-		pending:    map[string]*pending{},
-		blockTools: map[int]string{},
-		toolOutput: map[string]string{},
+		Live:        harness.NewLive[process](threadID, deps),
+		launcher:    launcher,
+		modelConfig: modelConfig,
+		pending:     map[string]*pending{},
+		blockTools:  map[int]string{},
+		toolOutput:  map[string]string{},
 	}
 }
 
@@ -85,15 +94,31 @@ func (s *session) process() *process {
 // --- lifecycle ---
 
 func (s *session) ensureRunning(ctx context.Context, rec chat.ThreadRecord) (*process, error) {
-	if proc := s.process(); proc != nil {
+	cfg := s.modelConfig()
+	wanted := cfg.Fingerprint()
+	s.Mu.Lock()
+	proc, launched := s.Proc, s.launchedModel
+	s.Mu.Unlock()
+	if proc != nil && launched == wanted {
 		return proc, nil
 	}
-	return s.startProcess(ctx, rec)
+	if proc != nil {
+		// The model endpoint arrives through the process environment, so a
+		// changed configuration needs a new process. The session file keeps
+		// the conversation.
+		s.StopProcess((*process).Stop)
+	}
+	return s.startProcess(ctx, rec, cfg)
 }
 
-func (s *session) startProcess(ctx context.Context, rec chat.ThreadRecord) (*process, error) {
+func (s *session) startProcess(ctx context.Context, rec chat.ThreadRecord, cfg protocol.ModelConfig) (*process, error) {
 	s.SetState(protocol.StateStarting)
-	proc, err := start(s.launcher(rec, rec.NativeID != ""), handlers{
+	spec, err := s.launcher(rec, rec.NativeID != "", cfg)
+	if err != nil {
+		s.SetState(protocol.StateIdle)
+		return nil, protocol.Errorf(protocol.CodeAgentUnavailable, "%v", err)
+	}
+	proc, err := start(spec, handlers{
 		onEvent:     s.onEvent,
 		onUIRequest: s.onUIRequest,
 		onExit:      s.onExit,
@@ -104,6 +129,7 @@ func (s *session) startProcess(ctx context.Context, rec chat.ThreadRecord) (*pro
 	}
 	s.Mu.Lock()
 	s.Proc = proc
+	s.launchedModel = cfg.Fingerprint()
 	s.Mu.Unlock()
 
 	// get_state is the handshake: it proves pi is up, and it names the
@@ -253,11 +279,17 @@ func (s *session) applyOptions(ctx context.Context, rec chat.ThreadRecord) error
 		return nil
 	}
 	var failure error
-	if rec.Options.Model != nil {
-		provider, modelID := splitModel(*rec.Options.Model)
+	cfg := s.modelConfig()
+	model := rec.Options.Model
+	if cfg.Active() {
+		id := providerID + "/" + cfg.Model
+		model = &id
+	}
+	if model != nil {
+		provider, modelID := splitModel(*model)
 		request := map[string]any{"type": "set_model", "provider": provider, "modelId": modelID}
 		if _, err := proc.request(ctx, request, requestTimeout); err != nil {
-			failure = protocol.Errorf(protocol.CodeOptionInvalid, "cannot set model %s: %v", *rec.Options.Model, err)
+			failure = protocol.Errorf(protocol.CodeOptionInvalid, "cannot set model %s: %v", *model, err)
 		}
 	}
 	if level := rec.Options.Setting("thinking"); level != "" && failure == nil {

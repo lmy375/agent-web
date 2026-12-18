@@ -184,6 +184,33 @@ Replacing is the whole prompt: a harness's own instructions include how it is
 told to use its tools, and standing those down changes how the agent works, not
 only how it writes.
 
+## Model configuration
+
+Workspace settings can point every agent at one endpoint and one model. The
+settings page asks the server to list `GET <base URL>/models` for the URL and
+key typed in the form, offers the result in a picker, and saves the chosen
+model id together with the base URL and API key. The base URL must be an
+http(s) URL, the API key may be empty for local endpoints, and clearing the
+base URL and model returns every agent to its own default model.
+
+While a configuration is saved, each agent process is started with that
+endpoint and model in place of its own:
+
+| Agent | How the endpoint and model arrive |
+| --- | --- |
+| Claude Code | `ANTHROPIC_BASE_URL` (with any trailing `/v1` dropped), `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_MODEL` and the opus/sonnet/haiku/fable/small-fast/subagent model variables; `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` are cleared |
+| Codex | `-c model_provider="agent_web"` plus a generated `model_providers.agent_web` (`base_url`, `OPENAI_API_KEY`, `wire_api="responses"`), `-c model=...`, and `OPENAI_API_KEY` / `OPENAI_BASE_URL` in the environment |
+| OpenCode | `OPENCODE_CONFIG_CONTENT` declares an `agent-web` provider and its single model; prompts name `agent-web/<model>` |
+| Pi | a generated `<AGENT_WEB_DATA_DIR>/pi-agent/models.json` provider, selected with `PI_CODING_AGENT_DIR` |
+
+The agent runtime descriptors are probed again under the new configuration, so
+the model picker shows the configured model, and a running process started
+under the old configuration is restarted with the new environment before its
+next prompt. Threads that followed the override are moved to the new model when
+it is switched, and return to their harness's default model when the override is
+cleared. Claude Code needs an endpoint that speaks the Anthropic Messages API;
+the other three use the OpenAI-compatible routes.
+
 ## Interface language
 
 The frontend supports Simplified Chinese and English. The selector lives in
@@ -208,7 +235,7 @@ Environment variables prefixed `AGENT_WEB_`, read from the environment or from a
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `AGENT_WEB_ROOT_DIR` | `~/agent-web-workspace` | Default working directory for new threads; the picker can choose any other |
-| `AGENT_WEB_DATA_DIR` | `~/.agent-web` | Thread registry and auth secret |
+| `AGENT_WEB_DATA_DIR` | `~/.agent-web` | Thread registry, auth secret and the generated Pi model directory |
 | `AGENT_WEB_AGENTS` | all | Comma-separated kinds to expose, in order: `claude_code,codex,opencode,pi` |
 | `AGENT_WEB_CLAUDE_PATH` / `CODEX_PATH` / `OPENCODE_PATH` / `PI_PATH` | on `PATH` | Explicit harness binaries |
 | `AGENT_WEB_CLAUDE_OAUTH_TOKEN` | unset | Token from `claude setup-token`, when there is no `claude login` |
@@ -246,7 +273,8 @@ way (VPN, SSH tunnel, authenticating reverse proxy).
 | GET | `/api/auth/status` | Public. Whether a password is required and whether this browser is signed in |
 | POST | `/api/auth/login` / `logout` | Public. Sets or clears the auth cookie |
 | GET | `/api/config` | Default working directory and home directory |
-| GET / PUT | `/api/settings` | Interface language and the workspace system prompt |
+| GET / PUT | `/api/settings` | Interface language, the workspace system prompt and the model endpoint |
+| POST | `/api/models/fetch` | List models from an OpenAI-compatible `base_url` and `api_key` without saving them |
 | GET | `/api/agents` | One descriptor per agent: capabilities, models, commands, defaults, its install command, why it is unavailable |
 | GET | `/api/fs/dirs` | Sub-directories of `?path=`, for the work-directory picker |
 | GET | `/api/files/tree` | One directory of the file browser at `?path=` |

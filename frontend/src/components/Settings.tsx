@@ -3,13 +3,14 @@ import { useI18n } from '@/i18n'
 import { ArrowLeft, Download, LogOut, RefreshCw } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { api } from '@/lib/api'
 import { useWorkspace } from '@/store/workspace'
 import { usePanel } from '@/store/panel'
-import type { AgentDescriptor, SystemPromptMode, WorkspaceSettings } from '@/lib/protocol'
+import type { AgentDescriptor, ModelOption, SystemPromptMode, WorkspaceSettings } from '@/lib/protocol'
 import { AgentMark } from './AgentMark'
 import { PanelToggle } from './PanelToggle'
 import { Button } from './ui/button'
-import { Picker, Textarea } from './ui/field'
+import { Input, Picker, Textarea } from './ui/field'
 import { cn } from '@/lib/utils'
 
 /** The same cap the server holds, so the count runs out here rather than in a
@@ -42,9 +43,20 @@ function SettingsPage({ settings, sidebarOpen }: { settings: WorkspaceSettings; 
   const [draft, setDraft] = useState<WorkspaceSettings>(settings)
   const [problem, setProblem] = useState<DisplayError | null>(null)
   const [busy, setBusy] = useState(false)
+  const [models, setModels] = useState<ModelOption[] | null>(null)
+  const [fetchingModels, setFetchingModels] = useState(false)
+  const [modelProblem, setModelProblem] = useState<DisplayError | null>(null)
 
   const size = new TextEncoder().encode(draft.system_prompt.text).length
   const tooLong = size > maxSystemPromptBytes
+  const modelOptions = (models ?? []).map((model) => ({
+    value: model.id,
+    label: model.label || model.id,
+    description: model.description,
+  }))
+  if (draft.model.model && !modelOptions.some((option) => option.value === draft.model.model)) {
+    modelOptions.unshift({ value: draft.model.model, label: draft.model.model, description: null })
+  }
 
   useEffect(() => { void refreshAgents() }, [refreshAgents])
 
@@ -52,12 +64,33 @@ function SettingsPage({ settings, sidebarOpen }: { settings: WorkspaceSettings; 
     setBusy(true)
     try {
       await saveSettings({ ...draft, locale: draft.locale || locale })
+      // The descriptor lists changed with the model endpoint, and the next
+      // screen reads them from the store rather than asking again.
+      await refreshAgents()
       navigate(from)
     } catch (error) {
       setProblem(asDisplayError(error, 'error.settings_invalid'))
     } finally {
       setBusy(false)
     }
+  }
+
+  async function fetchModels() {
+    setFetchingModels(true)
+    setModelProblem(null)
+    try {
+      setModels(await api.fetchModels({ base_url: draft.model.base_url.trim(), api_key: draft.model.api_key.trim() }))
+    } catch (error) {
+      setModelProblem(asDisplayError(error, 'error.model_fetch_failed'))
+    } finally {
+      setFetchingModels(false)
+    }
+  }
+
+  function clearModel() {
+    setDraft((d) => ({ ...d, model: { base_url: '', api_key: '', model: '' } }))
+    setModels(null)
+    setModelProblem(null)
   }
 
   return (
@@ -123,6 +156,76 @@ function SettingsPage({ settings, sidebarOpen }: { settings: WorkspaceSettings; 
                 <li>{t('systemPromptNoteNew')}</li>
                 <li>{t('systemPromptNoteScope')}</li>
               </ul>
+            </div>
+          </Row>
+
+          <Row title={t('modelConfig')}>
+            <div className="grid gap-3">
+              <label className="block">
+                <span className="mb-1.5 block text-xs text-ink-soft">{t('modelBaseURL')}</span>
+                <Input
+                  aria-label={t('modelBaseURL')}
+                  value={draft.model.base_url}
+                  placeholder="https://api.openai.com/v1"
+                  spellCheck={false}
+                  autoComplete="off"
+                  onChange={(e) => {
+                    const base_url = e.target.value
+                    setDraft((d) => ({ ...d, model: { ...d.model, base_url } }))
+                    setModels(null)
+                    setModelProblem(null)
+                  }}
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-xs text-ink-soft">{t('modelAPIKey')}</span>
+                <Input
+                  type="password"
+                  aria-label={t('modelAPIKey')}
+                  value={draft.model.api_key}
+                  placeholder={t('modelAPIKeyPlaceholder')}
+                  autoComplete="off"
+                  onChange={(e) => setDraft((d) => ({ ...d, model: { ...d.model, api_key: e.target.value } }))}
+                />
+              </label>
+              <div>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <span className="text-xs text-ink-soft">{t('modelName')}</span>
+                  <Button
+                    size="sm"
+                    variant="quiet"
+                    disabled={!draft.model.base_url.trim() || fetchingModels}
+                    onClick={() => void fetchModels()}
+                  >
+                    <RefreshCw size={13} strokeWidth={1.6} className={cn(fetchingModels && 'animate-spin')} />
+                    {fetchingModels ? t('fetchingModels') : t('fetchModels')}
+                  </Button>
+                </div>
+                <Picker
+                  variant="field"
+                  title={t('modelName')}
+                  value={draft.model.model}
+                  options={modelOptions}
+                  onChange={(next) => setDraft((d) => ({ ...d, model: { ...d.model, model: next } }))}
+                />
+                {!draft.model.model && (
+                  <span className="mt-1.5 block text-xs text-ink-faint">{t('modelPickHint')}</span>
+                )}
+                {modelProblem && <div className="mt-2 text-xs text-failed">{formatError(modelProblem)}</div>}
+                {models && !models.length && !modelProblem && (
+                  <div className="mt-2 text-xs text-ink-soft">{t('noModelsFound')}</div>
+                )}
+              </div>
+
+              <div className="rounded-[5px] border border-rule bg-paper px-3 py-2.5">
+                <div className="mb-1.5 flex items-center justify-between gap-3">
+                  <span className="text-xs text-ink-soft">{t('howItWorks')}</span>
+                  {(draft.model.base_url || draft.model.api_key || draft.model.model) && (
+                    <Button size="sm" variant="quiet" onClick={clearModel}>{t('useDefaultModel')}</Button>
+                  )}
+                </div>
+                <p className="text-xs leading-relaxed text-ink-soft">{t('modelConfigNote')}</p>
+              </div>
             </div>
           </Row>
 

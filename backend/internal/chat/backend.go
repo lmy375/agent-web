@@ -111,6 +111,20 @@ type Deps struct {
 // StateChanged republishes a thread's directory row after its run state moved.
 func (d Deps) StateChanged(threadID string) { d.Registry.Republish(threadID) }
 
+// ModelConfig is the workspace's own model endpoint, or the zero value when
+// none is configured. A settings read that fails leaves harnesses on their
+// defaults rather than taking the agent down with it.
+func (d Deps) ModelConfig() protocol.ModelConfig {
+	if d.Registry == nil {
+		return protocol.ModelConfig{}
+	}
+	settings, err := d.Registry.Settings()
+	if err != nil {
+		return protocol.ModelConfig{}
+	}
+	return settings.Model
+}
+
 // LocalID is the thread id without its kind prefix, which is the uuid a
 // harness is told to use for a new session.
 func LocalID(threadID string) string {

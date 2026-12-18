@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -90,10 +91,13 @@ func (b *Backend) Capabilities() protocol.AgentCapabilities { return capabilitie
 // the only way to ask the CLI for its model and command lists. A failure is an
 // UnavailableReason, never an error: one broken kind must not hide the others.
 func (b *Backend) RuntimeInfo(ctx context.Context) protocol.AgentRuntimeInfo {
-	return b.runtime.Get(ctx, b.probe)
+	cfg := b.deps.ModelConfig()
+	return b.runtime.Get(cfg.Fingerprint(), ctx, func(ctx context.Context) protocol.AgentRuntimeInfo {
+		return b.probe(ctx, cfg)
+	})
 }
 
-func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
+func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.AgentRuntimeInfo {
 	defaults := protocol.ThreadOptions{
 		Model:    protocol.Ptr("default"),
 		Settings: map[string]string{"permission-mode": "manual", "effort": "high"},
@@ -113,7 +117,7 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 	cwd := harness.DefaultCwd(b.opts.DefaultCwd)
 	// --no-session-persistence keeps the probe out of the owner's session list.
 	spec := launch{
-		bin: b.opts.Bin, cwd: cwd, env: b.env(),
+		bin: b.opts.Bin, cwd: cwd, env: b.env(cfg),
 		args: []string{
 			"--print", "--verbose", "--output-format", "stream-json",
 			"--input-format", "stream-json", "--no-session-persistence",
@@ -142,7 +146,7 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 		info.UnavailableReason = protocol.Ptr("claude returned an initialize response this build cannot read")
 		return info
 	}
-	if server.Account == nil {
+	if server.Account == nil && !cfg.Active() {
 		info.UnavailableReason = protocol.Ptr("not signed in; run `claude login` or set AGENT_WEB_CLAUDE_OAUTH_TOKEN")
 		return info
 	}
@@ -157,19 +161,49 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 	if server.CurrentPermissionMode != "" {
 		info.Defaults.Settings["permission-mode"] = modeAsFlag(server.CurrentPermissionMode)
 	}
+	if cfg.Active() {
+		info.Models = []protocol.ModelOption{{ID: cfg.Model, Label: cfg.Model}}
+		info.Defaults.Model = protocol.Ptr(cfg.Model)
+	}
 	return info
 }
 
-func (b *Backend) env() []string {
-	if b.opts.OAuthToken == "" {
-		return nil
+// env is what the subprocess is pointed at. A configured model arrives as the
+// CLI's own environment variables; every alias and the small/fast model resolve
+// to the same id so a background call cannot land on a model the endpoint does
+// not have.
+func (b *Backend) env(cfg protocol.ModelConfig) []string {
+	if !cfg.Active() {
+		if b.opts.OAuthToken == "" {
+			return nil
+		}
+		return []string{"CLAUDE_CODE_OAUTH_TOKEN=" + b.opts.OAuthToken}
 	}
-	return []string{"CLAUDE_CODE_OAUTH_TOKEN=" + b.opts.OAuthToken}
+	return []string{
+		"ANTHROPIC_BASE_URL=" + anthropicBaseURL(cfg.BaseURL),
+		"ANTHROPIC_AUTH_TOKEN=" + cfg.Credential(),
+		"ANTHROPIC_API_KEY=",
+		"CLAUDE_CODE_OAUTH_TOKEN=",
+		"ANTHROPIC_MODEL=" + cfg.Model,
+		"ANTHROPIC_DEFAULT_OPUS_MODEL=" + cfg.Model,
+		"ANTHROPIC_DEFAULT_SONNET_MODEL=" + cfg.Model,
+		"ANTHROPIC_DEFAULT_HAIKU_MODEL=" + cfg.Model,
+		"ANTHROPIC_DEFAULT_FABLE_MODEL=" + cfg.Model,
+		"ANTHROPIC_SMALL_FAST_MODEL=" + cfg.Model,
+		"CLAUDE_CODE_SUBAGENT_MODEL=" + cfg.Model,
+		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+	}
+}
+
+// anthropicBaseURL drops the OpenAI-style /v1 suffix: the Anthropic SDK paths
+// already carry /v1 themselves.
+func anthropicBaseURL(base string) string {
+	return strings.TrimSuffix(strings.TrimRight(base, "/"), "/v1")
 }
 
 // launcher builds the command line for one thread. Resuming is how a thread
 // whose process was reaped picks its conversation back up.
-func (b *Backend) launcher(rec chat.ThreadRecord, resume bool) launch {
+func (b *Backend) launcher(rec chat.ThreadRecord, resume bool, cfg protocol.ModelConfig) launch {
 	args := []string{
 		"--print", "--verbose",
 		"--output-format", "stream-json",
@@ -184,7 +218,9 @@ func (b *Backend) launcher(rec chat.ThreadRecord, resume bool) launch {
 	if mode := rec.Options.Setting("permission-mode"); mode != "" {
 		args = append(args, "--permission-mode", mode)
 	}
-	if rec.Options.Model != nil {
+	// A configured model reaches the CLI through ANTHROPIC_MODEL; --model would
+	// take precedence over that environment variable.
+	if !cfg.Active() && rec.Options.Model != nil {
 		args = append(args, "--model", *rec.Options.Model)
 	}
 	if effort := rec.Options.Setting("effort"); effort != "" {
@@ -199,7 +235,7 @@ func (b *Backend) launcher(rec chat.ThreadRecord, resume bool) launch {
 	} else {
 		args = append(args, "--session-id="+chat.LocalID(rec.ThreadID))
 	}
-	return launch{bin: b.opts.Bin, args: args, cwd: rec.Cwd, env: b.env()}
+	return launch{bin: b.opts.Bin, args: args, cwd: rec.Cwd, env: b.env(cfg)}
 }
 
 // selectedModel names, in the vocabulary the model picker uses, the model an
@@ -232,7 +268,7 @@ func (b *Backend) session(threadID string) (*session, bool) {
 
 func (b *Backend) orCreate(threadID string) *session {
 	return b.sessions.OrCreate(threadID, func() *session {
-		return newSession(threadID, b.deps, b.launcher, b.selectedModel)
+		return newSession(threadID, b.deps, b.launcher, b.selectedModel, b.deps.ModelConfig)
 	})
 }
 
@@ -268,6 +304,9 @@ func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 	// makes every later launch a --resume. Pinning it before the CLI has
 	// actually created the conversation would make the first launch try to
 	// resume a session that does not exist.
+	if cfg := b.deps.ModelConfig(); cfg.Active() && (rec.Options.Model == nil || *rec.Options.Model != cfg.Model) {
+		b.deps.Registry.Update(rec.ThreadID, func(r *chat.ThreadRecord) { r.Options.Model = protocol.Ptr(cfg.Model) })
+	}
 	return b.orCreate(rec.ThreadID).prompt(ctx, rec, cmd)
 }
 

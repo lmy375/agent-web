@@ -3,13 +3,18 @@ package pi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/lmy375/agent-web/backend/internal/agents/harness"
 	"github.com/lmy375/agent-web/backend/internal/chat"
 	"github.com/lmy375/agent-web/backend/internal/protocol"
 )
+
+// providerID names the provider written into the generated pi models.json.
+const providerID = "agent-web"
 
 // capabilities is constant for the process lifetime; the service enforces it
 // before any command reaches this backend. The image limits are sized so that
@@ -36,6 +41,9 @@ type Options struct {
 	Bin string
 	// DefaultCwd is where a thread runs when the owner picked no directory.
 	DefaultCwd string
+	// DataDir holds the generated agent dir used while a model override is
+	// active, so the owner's own ~/.pi/agent is left untouched.
+	DataDir string
 	// IdleTimeout stops a subprocess that has had nothing to do; the next
 	// prompt resumes the thread from its session file.
 	IdleTimeout time.Duration
@@ -85,10 +93,13 @@ func (b *Backend) Capabilities() protocol.AgentCapabilities { return capabilitie
 // defaults and its commands. A failure is an UnavailableReason, never an
 // error: one broken kind must not hide the others.
 func (b *Backend) RuntimeInfo(ctx context.Context) protocol.AgentRuntimeInfo {
-	return b.runtime.Get(ctx, b.probe)
+	cfg := b.deps.ModelConfig()
+	return b.runtime.Get(cfg.Fingerprint(), ctx, func(ctx context.Context) protocol.AgentRuntimeInfo {
+		return b.probe(ctx, cfg)
+	})
 }
 
-func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
+func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.AgentRuntimeInfo {
 	info := protocol.AgentRuntimeInfo{
 		DefaultCwd: b.opts.DefaultCwd,
 		Defaults:   protocol.ThreadOptions{Settings: map[string]string{}},
@@ -101,8 +112,17 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 		return info
 	}
 	cwd := harness.DefaultCwd(b.opts.DefaultCwd)
+	env, err := b.agentDirEnv(cfg)
+	if err != nil {
+		info.UnavailableReason = protocol.Ptr(err.Error())
+		return info
+	}
+	args := []string{"--mode", "rpc", "--no-session"}
+	if cfg.Active() {
+		args = append(args, "--model", providerID+"/"+cfg.Model)
+	}
 	// --no-session keeps the probe out of the owner's session list.
-	proc, err := start(launch{bin: b.opts.Bin, args: []string{"--mode", "rpc", "--no-session"}, cwd: cwd}, handlers{
+	proc, err := start(launch{bin: b.opts.Bin, args: args, cwd: cwd, env: env}, handlers{
 		onEvent:     func(string, json.RawMessage) {},
 		onUIRequest: func(json.RawMessage) {},
 		onExit:      func(error) {},
@@ -130,16 +150,20 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 		info.UnavailableReason = protocol.Ptr("pi returned a model list this build cannot read")
 		return info
 	}
-	if len(catalog.Models) == 0 {
+	if len(catalog.Models) == 0 && !cfg.Active() {
 		info.UnavailableReason = protocol.Ptr("no provider is signed in; run `pi` and use /login, or export a provider API key")
 		return info
 	}
-	for _, m := range catalog.Models {
-		option := protocol.ModelOption{ID: m.option(), Label: m.option()}
-		if m.Name != "" && m.Name != m.ID {
-			option.Description = protocol.Ptr(m.Name)
+	if cfg.Active() {
+		info.Models = []protocol.ModelOption{{ID: providerID + "/" + cfg.Model, Label: cfg.Model}}
+	} else {
+		for _, m := range catalog.Models {
+			option := protocol.ModelOption{ID: m.option(), Label: m.option()}
+			if m.Name != "" && m.Name != m.ID {
+				option.Description = protocol.Ptr(m.Name)
+			}
+			info.Models = append(info.Models, option)
 		}
-		info.Models = append(info.Models, option)
 	}
 
 	raw, err = proc.request(probeCtx, map[string]any{"type": "get_state"}, requestTimeout)
@@ -152,7 +176,9 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 		info.UnavailableReason = protocol.Ptr("pi returned a state this build cannot read")
 		return info
 	}
-	if state.Model != nil {
+	if cfg.Active() {
+		info.Defaults.Model = protocol.Ptr(providerID + "/" + cfg.Model)
+	} else if state.Model != nil {
 		info.Defaults.Model = protocol.Ptr(state.Model.option())
 	}
 	if state.ThinkingLevel != "" {
@@ -177,18 +203,87 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 	return info
 }
 
+// agentDirEnv points pi at a generated agent directory whose models.json
+// declares the configured endpoint. Pi has no environment variable that names a
+// provider, so this directory variable is how the configuration arrives, and
+// the owner's own ~/.pi/agent is never rewritten.
+func (b *Backend) agentDirEnv(cfg protocol.ModelConfig) ([]string, error) {
+	if !cfg.Active() {
+		return nil, nil
+	}
+	dir := b.agentDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("cannot create pi agent dir %s: %w", dir, err)
+	}
+	document := map[string]any{
+		"providers": map[string]any{
+			providerID: map[string]any{
+				"baseUrl": cfg.BaseURL,
+				"api":     "openai-completions",
+				"apiKey":  cfg.Credential(),
+				"models":  []map[string]any{{"id": cfg.Model, "name": cfg.Model}},
+			},
+		},
+	}
+	raw, err := json.MarshalIndent(document, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("cannot encode pi models config: %w", err)
+	}
+	file, err := os.CreateTemp(dir, "models-*.json")
+	if err != nil {
+		return nil, fmt.Errorf("cannot write pi models config: %w", err)
+	}
+	temp := file.Name()
+	if _, err := file.Write(raw); err != nil {
+		_ = file.Close()
+		_ = os.Remove(temp)
+		return nil, fmt.Errorf("cannot write pi models config: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(temp)
+		return nil, fmt.Errorf("cannot write pi models config: %w", err)
+	}
+	if err := os.Rename(temp, filepath.Join(dir, "models.json")); err != nil {
+		_ = os.Remove(temp)
+		return nil, fmt.Errorf("cannot write pi models config: %w", err)
+	}
+	return []string{"PI_CODING_AGENT_DIR=" + dir}, nil
+}
+
+func (b *Backend) agentDir() string {
+	base := b.opts.DataDir
+	if base == "" {
+		base = os.TempDir()
+	}
+	return filepath.Join(base, "pi-agent")
+}
+
+// effectiveModel is the model pi is told to use: the configured provider model
+// while an override is active, else the thread's stored option.
+func effectiveModel(cfg protocol.ModelConfig, rec chat.ThreadRecord) *string {
+	if cfg.Active() {
+		id := providerID + "/" + cfg.Model
+		return &id
+	}
+	return rec.Options.Model
+}
+
 // launcher builds the command line for one thread. A new thread pins pi's
 // session id to the thread's own uuid; a thread whose process was reaped
 // reopens the session file pi named, which is how the conversation continues.
-func (b *Backend) launcher(rec chat.ThreadRecord, resume bool) launch {
+func (b *Backend) launcher(rec chat.ThreadRecord, resume bool, cfg protocol.ModelConfig) (launch, error) {
+	env, err := b.agentDirEnv(cfg)
+	if err != nil {
+		return launch{}, err
+	}
 	args := []string{"--mode", "rpc"}
 	if resume && rec.NativeID != "" {
 		args = append(args, "--session", rec.NativeID)
 	} else {
 		args = append(args, "--session-id", chat.LocalID(rec.ThreadID))
 	}
-	if rec.Options.Model != nil {
-		args = append(args, "--model", *rec.Options.Model)
+	if model := effectiveModel(cfg, rec); model != nil {
+		args = append(args, "--model", *model)
 	}
 	if level := rec.Options.Setting("thinking"); level != "" {
 		args = append(args, "--thinking", level)
@@ -197,7 +292,7 @@ func (b *Backend) launcher(rec chat.ThreadRecord, resume bool) launch {
 	// prompt, so this is the only way in -- which is also why the thread keeps
 	// the prompt it was created with across every relaunch.
 	args = harness.SystemPromptArgs(args, rec.SystemPrompt)
-	return launch{bin: b.opts.Bin, args: args, cwd: rec.Cwd}
+	return launch{bin: b.opts.Bin, args: args, cwd: rec.Cwd, env: env}, nil
 }
 
 // --- threads ---
@@ -208,7 +303,7 @@ func (b *Backend) session(threadID string) (*session, bool) {
 
 func (b *Backend) orCreate(threadID string) *session {
 	return b.sessions.OrCreate(threadID, func() *session {
-		return newSession(threadID, b.deps, b.launcher)
+		return newSession(threadID, b.deps, b.launcher, b.deps.ModelConfig)
 	})
 }
 

@@ -80,6 +80,11 @@ type Backend struct {
 	threads  map[string]*thread
 	byNative map[string]string // codex threadId -> our thread id
 
+	// serverMu serializes replacing the shared server when the model
+	// configuration changed; serverKey is what the current one was started with.
+	serverMu  sync.Mutex
+	serverKey protocol.ModelConfig
+
 	runtime harness.RuntimeCache
 }
 
@@ -102,11 +107,24 @@ func (b *Backend) Capabilities() protocol.AgentCapabilities { return capabilitie
 // --- the shared server ---
 
 // ensureServer starts and initializes the app-server if it is not running.
-// Lazy.Get means a burst of prompts produces one process, not several.
+// Lazy.Get means a burst of prompts produces one process, not several. The
+// model configuration is part of the process environment, so a changed one
+// replaces the server before the next request.
 func (b *Backend) ensureServer(ctx context.Context) (*client, error) {
-	return b.server.Get(ctx, func(ctx context.Context) (*client, error) {
-		cwd := harness.DefaultCwd(b.opts.DefaultCwd)
-		server, err := dial(b.opts.Bin, cwd, rpcHandlers{
+	b.serverMu.Lock()
+	defer b.serverMu.Unlock()
+	cfg := b.deps.ModelConfig()
+	if current := b.server.Current(); current != nil {
+		if b.serverKey == cfg {
+			return current, nil
+		}
+		if old := b.server.Take(); old != nil {
+			old.stop()
+		}
+	}
+	cwd := harness.DefaultCwd(b.opts.DefaultCwd)
+	server, err := b.server.Get(ctx, func(ctx context.Context) (*client, error) {
+		server, err := dial(b.opts.Bin, cwd, cfg, rpcHandlers{
 			onNotification: b.onNotification,
 			onRequest:      b.onRequest,
 			onExit:         b.onServerExit,
@@ -120,16 +138,21 @@ func (b *Backend) ensureServer(ctx context.Context) (*client, error) {
 		}
 		params := map[string]any{"clientInfo": map[string]any{"name": "agent-web", "version": "0.1.0"}}
 		if err := server.call(ctx, "initialize", params, &info); err != nil {
-			server.Stop()
+			server.stop()
 			return nil, protocol.Errorf(protocol.CodeAgentUnavailable, "codex did not initialize: %v", err)
 		}
 		// The server does nothing until the handshake is acknowledged.
 		if err := server.notify("initialized", map[string]any{}); err != nil {
-			server.Stop()
+			server.stop()
 			return nil, protocol.Errorf(protocol.CodeAgentUnavailable, "%v", err)
 		}
 		return server, nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	b.serverKey = cfg
+	return server, nil
 }
 
 // onServerExit forgets every live thread: the app-server dying takes all of
@@ -160,10 +183,13 @@ func (b *Backend) onServerExit(err error) {
 // --- runtime probe ---
 
 func (b *Backend) RuntimeInfo(ctx context.Context) protocol.AgentRuntimeInfo {
-	return b.runtime.Get(ctx, b.probe)
+	cfg := b.deps.ModelConfig()
+	return b.runtime.Get(cfg.Fingerprint(), ctx, func(ctx context.Context) protocol.AgentRuntimeInfo {
+		return b.probe(ctx, cfg)
+	})
 }
 
-func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
+func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.AgentRuntimeInfo {
 	info := protocol.AgentRuntimeInfo{
 		DefaultCwd: b.opts.DefaultCwd,
 		Defaults: protocol.ThreadOptions{Settings: map[string]string{
@@ -189,15 +215,19 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 	var models struct {
 		Data []modelEntry `json:"data"`
 	}
-	if err := server.call(ctx, "model/list", map[string]any{}, &models); err != nil {
-		info.UnavailableReason = protocol.Ptr("codex could not list models: " + err.Error())
+	listErr := server.call(ctx, "model/list", map[string]any{}, &models)
+	if listErr != nil && !cfg.Active() {
+		info.UnavailableReason = protocol.Ptr("codex could not list models: " + listErr.Error())
 		return info
 	}
 	info.Models = modelOptions(models.Data)
 	if efforts := effortChoices(models.Data); len(efforts) > 0 {
 		info.Groups = append(info.Groups, protocol.OptionGroup{ID: "effort", Label: "effort", Options: efforts, Placement: protocol.PlacementReasoning})
 	}
-	if len(models.Data) > 0 {
+	if cfg.Active() {
+		info.Models = []protocol.ModelOption{{ID: cfg.Model, Label: cfg.Model}}
+		info.Defaults.Model = protocol.Ptr(cfg.Model)
+	} else if len(models.Data) > 0 {
 		info.Defaults.Model = &info.Models[0].ID
 		if effort := models.Data[0].DefaultReasoningEffort; effort != "" {
 			info.Defaults.Settings["effort"] = effort
@@ -256,13 +286,17 @@ func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 			return protocol.Errorf(protocol.CodeThreadBusy, "a turn is already running")
 		}
 	}
+	cfg := b.deps.ModelConfig()
 	server, err := b.ensureServer(ctx)
 	if err != nil {
 		return err
 	}
-	nativeID, err := b.openThread(ctx, server, rec)
+	nativeID, err := b.openThread(ctx, server, rec, cfg)
 	if err != nil {
 		return err
+	}
+	if cfg.Active() && (rec.Options.Model == nil || *rec.Options.Model != cfg.Model) {
+		b.deps.Registry.Update(rec.ThreadID, func(r *chat.ThreadRecord) { r.Options.Model = protocol.Ptr(cfg.Model) })
 	}
 
 	t, _ := b.thread(rec.ThreadID)
@@ -278,8 +312,8 @@ func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 	}
 	params["approvalPolicy"] = approvalPolicy(rec.Options)
 	params["sandboxPolicy"] = sandboxPolicy(rec.Options)
-	if rec.Options.Model != nil {
-		params["model"] = *rec.Options.Model
+	if model := effectiveModel(cfg, rec); model != nil {
+		params["model"] = *model
 	}
 	if effort := rec.Options.Setting("effort"); effort != "" {
 		params["effort"] = effort
@@ -295,9 +329,18 @@ func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 	return nil
 }
 
+// effectiveModel is the model a request names: the configured one while a
+// model override is active, which wins over whatever a thread stored earlier.
+func effectiveModel(cfg protocol.ModelConfig, rec chat.ThreadRecord) *string {
+	if cfg.Active() {
+		return &cfg.Model
+	}
+	return rec.Options.Model
+}
+
 // openThread makes sure the app-server has this conversation loaded, starting
 // it the first time and resuming it after a server restart.
-func (b *Backend) openThread(ctx context.Context, server *client, rec chat.ThreadRecord) (string, error) {
+func (b *Backend) openThread(ctx context.Context, server *client, rec chat.ThreadRecord, cfg protocol.ModelConfig) (string, error) {
 	b.mu.Lock()
 	_, live := b.threads[rec.ThreadID]
 	b.mu.Unlock()
@@ -310,8 +353,8 @@ func (b *Backend) openThread(ctx context.Context, server *client, rec chat.Threa
 		"approvalPolicy": approvalPolicy(rec.Options),
 		"sandbox":        sandboxMode(rec.Options),
 	}
-	if rec.Options.Model != nil {
-		params["model"] = *rec.Options.Model
+	if model := effectiveModel(cfg, rec); model != nil {
+		params["model"] = *model
 	}
 	// Both fields belong to thread/start and thread/resume alike, so a thread
 	// the server reloaded carries the same instructions it opened with.
@@ -528,7 +571,7 @@ func (b *Backend) Discard(ctx context.Context, rec chat.ThreadRecord) error {
 
 func (b *Backend) Close() {
 	if server := b.server.Take(); server != nil {
-		server.Stop()
+		server.stop()
 	}
 }
 

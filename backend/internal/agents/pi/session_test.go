@@ -57,7 +57,7 @@ func testSession(t *testing.T) (*session, *[]protocol.ServerEvent, *lineSink) {
 		Publish:  func(e protocol.ServerEvent) { published = append(published, e) },
 		Registry: registry,
 	}
-	s := newSession("pi:thread", deps, nil)
+	s := newSession("pi:thread", deps, nil, nil)
 	sink := &lineSink{}
 	s.Proc = &process{Process: harness.New(sink)}
 	return s, &published, sink

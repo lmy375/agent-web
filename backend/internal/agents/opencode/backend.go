@@ -2,6 +2,7 @@ package opencode
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,6 +13,10 @@ import (
 	"github.com/lmy375/agent-web/backend/internal/chat"
 	"github.com/lmy375/agent-web/backend/internal/protocol"
 )
+
+// providerID names the OpenAI-compatible provider carved out of the owner's
+// model configuration, both in OPENCODE_CONFIG_CONTENT and in model ids.
+const providerID = "agent-web"
 
 var capabilities = protocol.AgentCapabilities{
 	MaxImagesPerPrompt: 10,
@@ -78,6 +83,11 @@ type Backend struct {
 	threads   map[string]*thread
 	bySession map[string]string // opencode sessionID -> our thread id
 
+	// serverMu serializes replacing the shared server when the model
+	// configuration changed; serverKey is what the current one was started with.
+	serverMu  sync.Mutex
+	serverKey protocol.ModelConfig
+
 	runtime harness.RuntimeCache
 }
 
@@ -101,14 +111,63 @@ func (b *Backend) Capabilities() protocol.AgentCapabilities { return capabilitie
 // --- the shared server ---
 
 func (b *Backend) ensureServer(ctx context.Context) (*serverProcess, error) {
-	return b.server.Get(ctx, func(ctx context.Context) (*serverProcess, error) {
-		server, err := spawn(ctx, b.opts.Bin, harness.DefaultCwd(b.opts.DefaultCwd), b.onServerExit)
+	b.serverMu.Lock()
+	defer b.serverMu.Unlock()
+	cfg := b.deps.ModelConfig()
+	if current := b.server.Current(); current != nil {
+		if b.serverKey == cfg {
+			return current, nil
+		}
+		if old := b.server.Take(); old != nil {
+			old.stop()
+		}
+	}
+	server, err := b.server.Get(ctx, func(ctx context.Context) (*serverProcess, error) {
+		env, err := opencodeEnv(cfg)
+		if err != nil {
+			return nil, protocol.Errorf(protocol.CodeAgentUnavailable, "%v", err)
+		}
+		server, err := spawn(ctx, b.opts.Bin, harness.DefaultCwd(b.opts.DefaultCwd), env, b.onServerExit)
 		if err != nil {
 			return nil, protocol.Errorf(protocol.CodeAgentUnavailable, "%v", err)
 		}
 		go server.subscribe(b.onEvent)
 		return server, nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	b.serverKey = cfg
+	return server, nil
+}
+
+// opencodeEnv points the server at the configured model through its inline
+// config variable. OpenCode resolves a model only when a provider declares it,
+// so the one model is written into the provider's catalog as well.
+func opencodeEnv(cfg protocol.ModelConfig) ([]string, error) {
+	if !cfg.Active() {
+		return nil, nil
+	}
+	content := map[string]any{
+		"provider": map[string]any{
+			providerID: map[string]any{
+				"npm":  "@ai-sdk/openai-compatible",
+				"name": providerID,
+				"options": map[string]any{
+					"baseURL": cfg.BaseURL,
+					"apiKey":  cfg.Credential(),
+				},
+				"models": map[string]any{
+					cfg.Model: map[string]any{"name": cfg.Model},
+				},
+			},
+		},
+	}
+	raw, err := json.Marshal(content)
+	if err != nil {
+		return nil, fmt.Errorf("cannot encode opencode provider config: %w", err)
+	}
+	return []string{"OPENCODE_CONFIG_CONTENT=" + string(raw)}, nil
 }
 
 // onServerExit forgets every live thread: the server dying takes all of them
@@ -139,10 +198,13 @@ func (b *Backend) onServerExit(err error) {
 // --- runtime probe ---
 
 func (b *Backend) RuntimeInfo(ctx context.Context) protocol.AgentRuntimeInfo {
-	return b.runtime.Get(ctx, b.probe)
+	cfg := b.deps.ModelConfig()
+	return b.runtime.Get(cfg.Fingerprint(), ctx, func(ctx context.Context) protocol.AgentRuntimeInfo {
+		return b.probe(ctx, cfg)
+	})
 }
 
-func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
+func (b *Backend) probe(ctx context.Context, cfg protocol.ModelConfig) protocol.AgentRuntimeInfo {
 	info := protocol.AgentRuntimeInfo{
 		DefaultCwd: b.opts.DefaultCwd,
 		Defaults:   protocol.ThreadOptions{Settings: map[string]string{"agent": defaultAgent}},
@@ -160,40 +222,49 @@ func (b *Backend) probe(ctx context.Context) protocol.AgentRuntimeInfo {
 		return info
 	}
 
-	var providers struct {
-		Providers []struct {
-			ID     string `json:"id"`
-			Name   string `json:"name"`
-			Models map[string]struct {
-				ID   string `json:"id"`
-				Name string `json:"name"`
-			} `json:"models"`
-		} `json:"providers"`
-		Default map[string]string `json:"default"`
-	}
-	if err := server.request(ctx, "GET", "/config/providers", "", nil, &providers); err != nil {
-		info.UnavailableReason = protocol.Ptr("opencode could not list providers: " + err.Error())
-		return info
-	}
-	for _, provider := range providers.Providers {
-		for _, model := range provider.Models {
-			label := provider.Name + " / " + model.Name
-			info.Models = append(info.Models, protocol.ModelOption{ID: provider.ID + "/" + model.ID, Label: label})
+	if cfg.Active() {
+		// The inline provider config already guarantees a usable provider;
+		// asking the server which providers it found would only list the
+		// owner's own ones next to it.
+		id := providerID + "/" + cfg.Model
+		info.Models = []protocol.ModelOption{{ID: id, Label: cfg.Model}}
+		info.Defaults.Model = protocol.Ptr(id)
+	} else {
+		var providers struct {
+			Providers []struct {
+				ID     string `json:"id"`
+				Name   string `json:"name"`
+				Models map[string]struct {
+					ID   string `json:"id"`
+					Name string `json:"name"`
+				} `json:"models"`
+			} `json:"providers"`
+			Default map[string]string `json:"default"`
 		}
-	}
-	if len(info.Models) == 0 {
-		info.UnavailableReason = protocol.Ptr("no OpenCode provider is configured; run `opencode auth login`")
-		return info
-	}
-	// Provider-then-model order keeps the picker stable across restarts.
-	slices.SortFunc(info.Models, func(a, b protocol.ModelOption) int { return strings.Compare(a.ID, b.ID) })
-	// The owner's configured default for the first provider, when there is one.
-	for providerID, modelID := range providers.Default {
-		info.Defaults.Model = protocol.Ptr(providerID + "/" + modelID)
-		break
-	}
-	if info.Defaults.Model == nil {
-		info.Defaults.Model = &info.Models[0].ID
+		if err := server.request(ctx, "GET", "/config/providers", "", nil, &providers); err != nil {
+			info.UnavailableReason = protocol.Ptr("opencode could not list providers: " + err.Error())
+			return info
+		}
+		for _, provider := range providers.Providers {
+			for _, model := range provider.Models {
+				label := provider.Name + " / " + model.Name
+				info.Models = append(info.Models, protocol.ModelOption{ID: provider.ID + "/" + model.ID, Label: label})
+			}
+		}
+		if len(info.Models) == 0 {
+			info.UnavailableReason = protocol.Ptr("no OpenCode provider is configured; run `opencode auth login`")
+			return info
+		}
+		// Provider-then-model order keeps the picker stable across restarts.
+		slices.SortFunc(info.Models, func(a, b protocol.ModelOption) int { return strings.Compare(a.ID, b.ID) })
+		// The owner's configured default for the first provider, when there is one.
+		for prov, modelID := range providers.Default {
+			info.Defaults.Model = protocol.Ptr(prov + "/" + modelID)
+			break
+		}
+		if info.Defaults.Model == nil {
+			info.Defaults.Model = &info.Models[0].ID
+		}
 	}
 	info.Commands = b.commands(ctx, server)
 	// OpenCode has no permission mode and no effort: what it has is agents,
@@ -299,6 +370,7 @@ func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 			return protocol.Errorf(protocol.CodeThreadBusy, "a turn is already running")
 		}
 	}
+	cfg := b.deps.ModelConfig()
 	server, err := b.ensureServer(ctx)
 	if err != nil {
 		return err
@@ -307,6 +379,14 @@ func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 	if err != nil {
 		return err
 	}
+	model := rec.Options.Model
+	if cfg.Active() {
+		id := providerID + "/" + cfg.Model
+		model = &id
+		if rec.Options.Model == nil || *rec.Options.Model != id {
+			b.deps.Registry.Update(rec.ThreadID, func(r *chat.ThreadRecord) { r.Options.Model = protocol.Ptr(id) })
+		}
+	}
 
 	body := map[string]any{"parts": promptParts(cmd), "agent": agentFor(rec.Options)}
 	// Every message carries it: OpenCode stores the field on the user message
@@ -314,12 +394,12 @@ func (b *Backend) Prompt(ctx context.Context, rec chat.ThreadRecord, cmd protoco
 	if rec.SystemPrompt.Text != "" {
 		body["system"] = rec.SystemPrompt.Text
 	}
-	if rec.Options.Model != nil {
-		provider, model, ok := splitModelID(*rec.Options.Model)
+	if model != nil {
+		provider, modelID, ok := splitModelID(*model)
 		if !ok {
-			return protocol.Errorf(protocol.CodeOptionInvalid, "model %q is not <provider>/<model>", *rec.Options.Model)
+			return protocol.Errorf(protocol.CodeOptionInvalid, "model %q is not <provider>/<model>", *model)
 		}
-		body["model"] = map[string]string{"providerID": provider, "modelID": model}
+		body["model"] = map[string]string{"providerID": provider, "modelID": modelID}
 	}
 
 	t, _ := b.thread(rec.ThreadID)

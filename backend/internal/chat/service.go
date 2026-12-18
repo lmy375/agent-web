@@ -158,8 +158,25 @@ func (s *Service) Settings() (protocol.WorkspaceSettings, error) {
 // is not pushed anywhere: a thread is given the prompt that stood when it was
 // created, so this reaches the harnesses through the threads started next.
 func (s *Service) SaveSettings(settings protocol.WorkspaceSettings) (protocol.WorkspaceSettings, error) {
+	previous, err := s.registry.Settings()
+	if err != nil {
+		return protocol.WorkspaceSettings{}, protocol.Errorf(protocol.CodeInternal, "cannot read settings: %v", err)
+	}
+	settings.Model = settings.Model.Clean()
 	if err := settings.Validate(); err != nil {
 		return protocol.WorkspaceSettings{}, err
+	}
+	if previous.Model.Active() && settings.Model != previous.Model {
+		oldModel := previous.Model.Model
+		replacements := map[string]string{oldModel: "", "agent-web/" + oldModel: ""}
+		if settings.Model.Active() {
+			newModel := settings.Model.Model
+			replacements[oldModel] = newModel
+			replacements["agent-web/"+oldModel] = "agent-web/" + newModel
+		}
+		if err := s.registry.ReplaceModelSelection(replacements); err != nil {
+			return protocol.WorkspaceSettings{}, err
+		}
 	}
 	if err := s.registry.SaveSettings(settings); err != nil {
 		return protocol.WorkspaceSettings{}, protocol.Errorf(protocol.CodeInternal, "cannot store settings: %v", err)

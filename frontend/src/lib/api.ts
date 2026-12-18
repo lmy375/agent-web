@@ -1,4 +1,4 @@
-import { SERVER_EVENT_TYPES, type AgentDescriptor, type AuthStatus, type BrowserProbe, type ClientCommand, type CreateThread, type DirListing, type FileEntry, type FileListing, type ServerConfig, type ServerEvent, type TextFile, type ThreadDetail, type ThreadList, type ThreadSummary, type TranscriptPage, type WorkspaceSettings } from './protocol'
+import { SERVER_EVENT_TYPES, type AgentDescriptor, type AuthStatus, type BrowserProbe, type ClientCommand, type CreateThread, type DirListing, type FileEntry, type FileListing, type ModelConfig, type ModelOption, type ServerConfig, type ServerEvent, type TextFile, type ThreadDetail, type ThreadList, type ThreadSummary, type TranscriptPage, type WorkspaceSettings } from './protocol'
 
 export class ApiError extends Error {
   code: string
@@ -46,6 +46,7 @@ export const api = {
   settings: () => call<WorkspaceSettings>('/settings'),
   saveSettings: (settings: WorkspaceSettings) =>
     call<WorkspaceSettings>('/settings', { method: 'PUT', body: JSON.stringify(settings) }),
+  fetchModels: (config: Pick<ModelConfig, 'base_url' | 'api_key'>) => post<ModelOption[]>('/models/fetch', config),
   agents: () => call<AgentDescriptor[]>('/agents'),
   dirs: (path?: string) => call<DirListing>('/fs/dirs' + (path ? `?path=${encodeURIComponent(path)}` : '')),
 

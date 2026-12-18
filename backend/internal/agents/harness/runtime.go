@@ -21,16 +21,20 @@ type RuntimeCache struct {
 	mu   sync.Mutex
 	info protocol.AgentRuntimeInfo
 	at   time.Time
+	// key names what the probe was run with, so a changed model configuration
+	// is probed again instead of waiting out the TTL.
+	key string
 }
 
-func (c *RuntimeCache) Get(ctx context.Context, probe func(context.Context) protocol.AgentRuntimeInfo) protocol.AgentRuntimeInfo {
+func (c *RuntimeCache) Get(key string, ctx context.Context, probe func(context.Context) protocol.AgentRuntimeInfo) protocol.AgentRuntimeInfo {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.info.UnavailableReason == nil && !c.at.IsZero() && time.Since(c.at) < RuntimeTTL {
+	if c.key == key && c.info.UnavailableReason == nil && !c.at.IsZero() && time.Since(c.at) < RuntimeTTL {
 		return c.info
 	}
 	c.info = probe(ctx)
 	c.at = time.Now()
+	c.key = key
 	return c.info
 }
 

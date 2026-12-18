@@ -57,11 +57,12 @@ type launch struct {
 	bin  string
 	args []string
 	cwd  string
+	env  []string
 }
 
 func start(spec launch, h handlers) (*process, error) {
 	proc, err := harness.Start(harness.Spec{
-		Name: "pi process", Bin: spec.bin, Args: spec.args, Cwd: spec.cwd,
+		Name: "pi process", Bin: spec.bin, Args: spec.args, Cwd: spec.cwd, Env: spec.env,
 		MaxLineBytes: maxLineBytes,
 	}, harness.Handlers{
 		OnLine: func(p *harness.Process, line json.RawMessage) {

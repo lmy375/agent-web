@@ -37,11 +37,11 @@ type serverProcess struct {
 
 // spawn starts the headless server and waits for it to say where it is. onExit
 // runs once the process is gone, whether the owner stopped it or it died on
-// its own.
-func spawn(ctx context.Context, bin, cwd string, onExit func(error)) (*serverProcess, error) {
+// its own. env is appended to the inherited environment.
+func spawn(ctx context.Context, bin, cwd string, env []string, onExit func(error)) (*serverProcess, error) {
 	cmd := exec.Command(bin, "serve", "--hostname", "127.0.0.1", "--port", "0")
 	cmd.Dir = cwd
-	cmd.Env = os.Environ()
+	cmd.Env = append(os.Environ(), env...)
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

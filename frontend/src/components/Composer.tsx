@@ -158,6 +158,7 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
   // harness will use its own default; showing that default is what the next
   // turn will actually do.
   const setting = (id: string) => settingValue(thread.options, runtime?.defaults, id)
+  const model = thread.options.model ?? runtime?.defaults?.model ?? ''
   const modelOptions = modelChoices(runtime?.models ?? [], t)
   const groups = displayGroups(runtime?.groups ?? [])
   // Where a group sits in the row is the harness's declaration, so the
@@ -272,7 +273,7 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
           <span className="ml-1 hidden items-center gap-1 text-[11px] text-ink-faint xl:flex"><CornerDownLeft size={12} />{t('enterToSend')}</span>
           <ContextMeter usage={usage} lastTurn={lastTurn} className="ml-1" />
           <div className="flex-1" />
-          {modelOptions.length > 0 && <Picker title={t('model')} value={thread.options.model ?? ''} options={modelOptions} onChange={(model) => onOptions({ model })} />}
+          {modelOptions.length > 0 && <Picker title={t('model')} value={model} options={modelOptions} onChange={(model) => onOptions({ model })} />}
           {reasoningGroups.map(groupPicker)}
           {canSteer && capabilities?.supports_interrupt !== false && <Button size="sm" variant="quiet" onClick={onInterrupt}><Square size={11} />{t('stop')}</Button>}
         </div>

@@ -47,6 +47,7 @@ func (s *Server) routes() http.Handler {
 	api.HandleFunc("GET /api/config", s.getConfig)
 	api.HandleFunc("GET /api/settings", s.getSettings)
 	api.HandleFunc("PUT /api/settings", s.putSettings)
+	api.HandleFunc("POST /api/models/fetch", s.fetchModels)
 	api.HandleFunc("GET /api/agents", s.listAgents)
 	api.HandleFunc("GET /api/fs/dirs", s.listDirs)
 	api.HandleFunc("GET /api/events", s.directoryEvents)
@@ -245,6 +246,22 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, saved)
+}
+
+// fetchModels asks the endpoint whose URL and key are in the body for its
+// model list, so the settings page can offer it before anything is saved.
+func (s *Server) fetchModels(w http.ResponseWriter, r *http.Request) {
+	var cfg protocol.ModelConfig
+	if err := readJSON(r, &cfg); err != nil {
+		protocol.WriteError(w, err)
+		return
+	}
+	models, err := s.svc.FetchModels(r.Context(), cfg)
+	if err != nil {
+		protocol.WriteError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, models)
 }
 
 func (s *Server) listAgents(w http.ResponseWriter, r *http.Request) {

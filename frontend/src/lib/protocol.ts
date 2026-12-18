@@ -27,6 +27,16 @@ export interface SystemPrompt {
 export interface WorkspaceSettings {
   locale: '' | 'en' | 'zh'
   system_prompt: SystemPrompt
+  model: ModelConfig
+}
+
+/** The owner's own OpenAI-compatible endpoint. Empty `base_url` and `model`
+ *  leave every agent on its own default model; `api_key` may be empty for
+ *  local endpoints. */
+export interface ModelConfig {
+  base_url: string
+  api_key: string
+  model: string
 }
 
 export interface ThreadOptions {

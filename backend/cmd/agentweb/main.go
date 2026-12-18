@@ -100,7 +100,7 @@ func buildBackends(cfg config.Config, deps chat.Deps) []chat.Backend {
 			}, deps))
 		case protocol.KindPi:
 			backends = append(backends, pi.New(pi.Options{
-				Bin: cfg.PiPath, DefaultCwd: cfg.RootDir, IdleTimeout: idle,
+				Bin: cfg.PiPath, DefaultCwd: cfg.RootDir, DataDir: cfg.DataDir, IdleTimeout: idle,
 			}, deps))
 		default:
 			log.Fatalf("unknown agent kind %q in AGENT_WEB_AGENTS", kind)

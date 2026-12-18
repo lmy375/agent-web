@@ -55,6 +55,7 @@ type settingsRow struct {
 	ID           uint                  `gorm:"primaryKey"`
 	Locale       protocol.Locale       `gorm:"not null"`
 	SystemPrompt protocol.SystemPrompt `gorm:"serializer:json;not null"`
+	Model        protocol.ModelConfig  `gorm:"serializer:json"`
 }
 
 func (settingsRow) TableName() string { return "settings" }
@@ -192,6 +193,49 @@ func (r *Registry) Update(threadID string, mutate func(*ThreadRecord)) (ThreadRe
 	return rec, nil
 }
 
+// ReplaceModelSelection rewrites stored thread models that followed a workspace
+// override: each key is the model a thread may carry, and its value is the
+// replacement, or empty to return the thread to its harness's own default.
+// UpdatedAt is kept: a settings change must not reorder the directory.
+func (r *Registry) ReplaceModelSelection(replacements map[string]string) error {
+	if len(replacements) == 0 {
+		return nil
+	}
+	var changed []ThreadRecord
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		var records []ThreadRecord
+		if err := tx.Find(&records).Error; err != nil {
+			return err
+		}
+		for _, rec := range records {
+			if rec.Options.Model == nil {
+				continue
+			}
+			replacement, ok := replacements[*rec.Options.Model]
+			if !ok {
+				continue
+			}
+			if replacement == "" {
+				rec.Options.Model = nil
+			} else {
+				rec.Options.Model = protocol.Ptr(replacement)
+			}
+			if err := tx.Omit("updated_at").Save(&rec).Error; err != nil {
+				return err
+			}
+			changed = append(changed, rec)
+		}
+		return nil
+	})
+	if err != nil {
+		return protocol.Errorf(protocol.CodeInternal, "cannot reset thread models: %v", err)
+	}
+	for _, rec := range changed {
+		r.publishRow(rec)
+	}
+	return nil
+}
+
 // Touch bumps UpdatedAt so the thread rises to the top of the directory.
 func (r *Registry) Touch(threadID string) { _, _ = r.Update(threadID, func(*ThreadRecord) {}) }
 
@@ -287,11 +331,11 @@ func (r *Registry) Settings() (protocol.WorkspaceSettings, error) {
 		}
 		return protocol.WorkspaceSettings{}, err
 	}
-	return protocol.WorkspaceSettings{Locale: row.Locale, SystemPrompt: row.SystemPrompt}, nil
+	return protocol.WorkspaceSettings{Locale: row.Locale, SystemPrompt: row.SystemPrompt, Model: row.Model}, nil
 }
 
 // SaveSettings replaces the single row. The caller has already validated it.
 func (r *Registry) SaveSettings(settings protocol.WorkspaceSettings) error {
-	row := settingsRow{ID: settingsRowID, Locale: settings.Locale, SystemPrompt: settings.SystemPrompt}
+	row := settingsRow{ID: settingsRowID, Locale: settings.Locale, SystemPrompt: settings.SystemPrompt, Model: settings.Model}
 	return r.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
 }
