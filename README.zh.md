@@ -6,8 +6,10 @@
 目前支持 [Claude Code](https://docs.anthropic.com/en/docs/claude-code)、
 [Codex](https://developers.openai.com/codex/cli)、
 [OpenCode](https://opencode.ai)、
-[Pi](https://github.com/earendil-works/pi) 和
-[DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh)——
+[Pi](https://github.com/earendil-works/pi)、
+[DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh)、
+[豆包](https://www.npmjs.com/package/@bytedance/doubao-cli) 和
+[WorkBuddy](https://www.npmjs.com/package/@tencent-ai/codebuddy-code)——
 不同的进程、不同的通信协议，统一到一个聊天界面。
 
 单用户，没有账号体系。运行在本机 localhost 或私有网络 / VPN 后面。
@@ -21,7 +23,9 @@
 └──────────────────────┘                                 │     ├── codex ─────── codex ────┼─► JSON-RPC stdio
                                                          │     ├── opencode ──── opencode ─┼─► HTTP + SSE
                                                          │     ├── pi ────────── pi ───────┼─► JSON lines stdio
-                                                         │     └── dsh ───────── dsh ──────┼─► JSON-RPC stdio
+                                                         │     ├── dsh ───────── dsh ──────┼─► JSON-RPC stdio
+                                                         │     └── acpclient ─── doubao /  ┼─► ACP stdio
+                                                         │                       codebuddy│
                                                          └──────────────────────────────────┘
 ```
 
@@ -68,6 +72,8 @@ Pi 同样每个会话一个子进程，每条命令按发送时的 id 得到应�
 | OpenCode | `npm i -g opencode-ai` | `opencode auth login` | `opencode models` | 1.18.31 |
 | Pi | `npm i -g @earendil-works/pi-coding-agent` | `pi`，然后 `/login` | `pi --list-models` | 0.85.1 |
 | DeepSeek Harness | `npm i -g @deepseek-ai/dsh` | 在 DSH 中登录 DeepSeek 账号，或设置 `DEEPSEEK_API_KEY` | `dsh --version` | 0.3.0-rc.3 |
+| 豆包 | `npm i -g @bytedance/doubao-cli --foreground-scripts` | `doubao login` | `doubao auth status` | 2.41.1 |
+| WorkBuddy | `npm i -g @tencent-ai/codebuddy-code` | `codebuddy` | `codebuddy --version` | 2.191.5 |
 
 未安装或未登录的智能体仍会显示在界面中，呈置灰状态并注明原因——其他智能体照常可用。
 
@@ -125,7 +131,8 @@ go run github.com/lmy375/agent-web/backend/cmd/agentweb@latest
 Claude Code 提供 `permission-mode` 和 `effort`，Codex 分别提供 `approvalPolicy` 和 `sandbox`
 （因为 app-server 就是这么询问的），OpenCode 提供其配置中定义的 `agent` 列表，
 Pi 提供 `thinking`（即 `pi --thinking` 接受的等级），DeepSeek Harness 提供 `reasoning_effort`
-（即其配置上报的等级）。每个选项默认采用该智能体上报的值，之后可以在输入框中修改。
+（即其配置上报的等级），豆包提供 `permission-mode` 和 `effort`，WorkBuddy 提供 `permission-mode` 和 `thought_level`。
+每个选项默认采用该智能体上报的值，之后可以在输入框中修改。
 
 工作目录是线程创建后唯一不能更改的选择，所以对话框会把这一点写清楚：输入路径，
 或点文件夹按钮浏览服务器所在的机器。停在哪个目录，线程就使用哪个目录。
@@ -151,6 +158,8 @@ Pi 提供 `thinking`（即 `pi --thinking` 接受的等级），DeepSeek Harness
 | OpenCode | 支持 | 不支持 | 消息的 `system` 字段，与服务端自身的基线指令一起携带 |
 | Pi | 支持 | 支持 | `--append-system-prompt` / `--system-prompt` |
 | DeepSeek Harness | 支持 | 不支持 | 生成的 `--patch` 覆盖层设置系统提示条目的 `personaSuffix`，并保留其默认的 `personaPrefix` |
+| 豆包 | 不支持 | 不支持 | 它的 ACP 服务端不提供系统提示词能力 |
+| WorkBuddy | 不支持 | 不支持 | 它的 ACP 服务端不提供系统提示词能力 |
 
 线程在创建时取得当时的提示词，并一直沿用：**修改设置只影响之后创建的线程，不会影响正在进行的对话。**
 各 harness 在进程启动或对话打开时读取提示词，因此如果跟随之后的修改，
@@ -177,9 +186,9 @@ Pi 提供 `thinking`（即 `pi --thinking` 接受的等级），DeepSeek Harness
 | 变量 | 默认值 | 用途 |
 | --- | --- | --- |
 | `AGENT_WEB_ROOT_DIR` | `~/agent-web-workspace` | 新线程的默认工作目录；目录选择器可以另选 |
-| `AGENT_WEB_DATA_DIR` | `~/.agent-web` | 线程注册表、登录密钥，以及生成的 Pi 模型目录和 DSH 补丁文件 |
-| `AGENT_WEB_AGENTS` | 全部 | 要暴露的类型，按顺序用逗号分隔：`claude_code,codex,opencode,pi,dsh` |
-| `AGENT_WEB_CLAUDE_PATH` / `CODEX_PATH` / `OPENCODE_PATH` / `PI_PATH` / `DSH_PATH` | 从 `PATH` 查找 | 显式指定 harness 可执行文件 |
+| `AGENT_WEB_DATA_DIR` | `~/.agent-web` | 线程注册表、登录密钥，以及生成的 Pi、DSH 和 WorkBuddy 模型配置目录 |
+| `AGENT_WEB_AGENTS` | 全部 | 要暴露的类型，按顺序用逗号分隔：`claude_code,codex,opencode,pi,dsh,doubao,workbuddy` |
+| `AGENT_WEB_CLAUDE_PATH` / `CODEX_PATH` / `OPENCODE_PATH` / `PI_PATH` / `DSH_PATH` / `DOUBAO_PATH` / `WORKBUDDY_PATH` | 从 `PATH` 查找 | 显式指定 harness 可执行文件 |
 | `AGENT_WEB_CLAUDE_OAUTH_TOKEN` | 未设置 | 来自 `claude setup-token` 的令牌，在没有 `claude login` 时使用 |
 | `AGENT_WEB_IDLE_TIMEOUT_S` | `900` | 空闲 harness 进程在多少秒后被停止 |
 | `AGENT_WEB_HOST` / `AGENT_WEB_PORT` | `127.0.0.1` / `8000` | 监听地址 |
@@ -299,6 +308,11 @@ SDK 事件流直接采用 ACP `session/update` 的类型名和字段结构：`ag
 - [agent-one/agents/pi](agent-one/agents/pi)——`pi --mode rpc`，
   每个活跃线程一个子进程，两个方向每行一个 JSON 对象，每条命令按 id 应答。新线程把 pi 的会话 id
   固定为自己的 id；被回收的线程通过 `--session` 重新打开 pi 指定的会话文件，历史记录直接从该文件读取。
+- [agent-one/agents/acpclient](agent-one/agents/acpclient)——豆包（`doubao acp serve`）和 WorkBuddy（`codebuddy --acp`）共用的
+  ACP over stdio 适配器，每个活跃线程一个子进程，空闲时回收并用 `session/load` 恢复。
+  新线程来自 `session/new`，审批和退出计划来自 `session/request_permission`，WorkBuddy 的历史记录从本地 JSONL 转录文件读取。
+  配置了工作区模型端点时，WorkBuddy 通过生成的 `<AGENT_WEB_DATA_DIR>/workbuddy/models.json` 使用该端点，
+  其配置目录中的 `projects` 链接回原目录以共享转录，无需登录账号；豆包始终使用账号登录后的模型列表。
 - [agent-one/agents/dsh](agent-one/agents/dsh)——`dsh --profile sdk`，
   每个活跃线程一个子进程，通过 stdio 传输按行分隔的 JSON-RPC 2.0，审批和问题以 JSON-RPC 响应作答。
   由于 SDK profile 没有列出模型的调用，探针启动一次性的 `--profile acp` 会话读取模型列表和推理等级。

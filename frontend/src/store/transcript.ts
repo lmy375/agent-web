@@ -273,6 +273,8 @@ export function applyEvent(t: Transcript, event: ServerEvent): Transcript {
       const tool = findTool(t.items, event.toolCallId)
       if (!tool) return t
       const meta = agentOneMeta(event)
+      if (event.title) tool.name = event.title
+      if (meta.tool_kind) tool.toolKind = meta.tool_kind
       if (meta.partial_json_delta) tool.partialJson = (tool.partialJson ?? '') + meta.partial_json_delta
       if (meta.output_delta) tool.output = (tool.output ?? '') + meta.output_delta
       if (event.rawInput !== undefined) {

@@ -17,6 +17,8 @@ type commonFlags struct {
 	openCodePath     string
 	piPath           string
 	dshPath          string
+	doubaoPath       string
+	workBuddyPath    string
 	claudeOAuthToken string
 }
 
@@ -33,6 +35,8 @@ func addCommonFlags(fs *flag.FlagSet) *commonFlags {
 	fs.StringVar(&flags.openCodePath, "opencode-path", env.OpenCodePath, "opencode binary path")
 	fs.StringVar(&flags.piPath, "pi-path", env.PiPath, "pi binary path")
 	fs.StringVar(&flags.dshPath, "dsh-path", env.DSHPath, "dsh binary path")
+	fs.StringVar(&flags.doubaoPath, "doubao-path", env.DoubaoPath, "doubao binary path")
+	fs.StringVar(&flags.workBuddyPath, "workbuddy-path", env.WorkBuddyPath, "codebuddy binary path for WorkBuddy")
 	fs.StringVar(&flags.claudeOAuthToken, "claude-oauth-token", env.ClaudeOAuthToken, "token from claude setup-token")
 	return flags
 }
@@ -47,6 +51,8 @@ func (c *commonFlags) open() (*chat.Service, error) {
 	cfg.OpenCodePath = c.openCodePath
 	cfg.PiPath = c.piPath
 	cfg.DSHPath = c.dshPath
+	cfg.DoubaoPath = c.doubaoPath
+	cfg.WorkBuddyPath = c.workBuddyPath
 	cfg.ClaudeOAuthToken = c.claudeOAuthToken
 	return agentone.New(cfg)
 }

@@ -26,6 +26,8 @@ func ConfigFromEnv() Config {
 		OpenCodePath:     env("OPENCODE_PATH", ""),
 		PiPath:           env("PI_PATH", ""),
 		DSHPath:          env("DSH_PATH", ""),
+		DoubaoPath:       env("DOUBAO_PATH", ""),
+		WorkBuddyPath:    env("WORKBUDDY_PATH", ""),
 		ClaudeOAuthToken: env("CLAUDE_OAUTH_TOKEN", ""),
 		Agents:           agentKinds(env("AGENTS", "")),
 	}

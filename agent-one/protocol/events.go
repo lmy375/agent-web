@@ -334,6 +334,19 @@ func ToolCallInput(threadID, toolCallID string, input json.RawMessage) ToolCallU
 		},
 	}
 }
+func ToolCallDetails(threadID, toolCallID, title string, kind ToolKind) ToolCallUpdateEvent {
+	payload := ToolCallPayload{
+		ToolCallID: toolCallID,
+		Meta:       agentOneMeta(AgentOneMeta{ToolKind: kind}),
+	}
+	if title != "" {
+		payload.Title = Ptr(title)
+	}
+	return ToolCallUpdateEvent{
+		EventBase:       newBase("tool_call_update", threadID),
+		ToolCallPayload: payload,
+	}
+}
 
 func ToolCallOutputDelta(threadID, toolCallID, text string) ToolCallUpdateEvent {
 	return ToolCallUpdateEvent{

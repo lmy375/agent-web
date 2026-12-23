@@ -56,7 +56,9 @@ export function TerminalView({ root, active }: { root: string; active: boolean }
     const term = new Terminal({
       fontFamily: '"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
       fontSize: 12,
-      lineHeight: 1.35,
+      // Half-block QR glyphs need each cell to be about twice as tall as wide;
+      // a larger line height stretches the code vertically.
+      lineHeight: 1,
       cursorBlink: true,
       scrollback: 5000,
       theme: {

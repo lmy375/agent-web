@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/lmy375/agent-web/agent-one/agents/acpclient"
 	"github.com/lmy375/agent-web/agent-one/agents/claudecode"
 	"github.com/lmy375/agent-web/agent-one/agents/codex"
 	"github.com/lmy375/agent-web/agent-one/agents/dsh"
@@ -31,11 +32,13 @@ type Config struct {
 	// next prompt resumes the thread.
 	IdleTimeout time.Duration
 	// Explicit harness binaries; empty looks the binary up on PATH.
-	ClaudePath   string
-	CodexPath    string
-	OpenCodePath string
-	PiPath       string
-	DSHPath      string
+	ClaudePath    string
+	CodexPath     string
+	OpenCodePath  string
+	PiPath        string
+	DSHPath       string
+	DoubaoPath    string
+	WorkBuddyPath string
 	// ClaudeOAuthToken is forwarded to the claude CLI as
 	// CLAUDE_CODE_OAUTH_TOKEN when set.
 	ClaudeOAuthToken string
@@ -60,7 +63,7 @@ func New(cfg Config) (*chat.Service, error) {
 	}
 	wanted := cfg.Agents
 	if wanted == nil {
-		wanted = []protocol.AgentKind{protocol.KindClaudeCode, protocol.KindCodex, protocol.KindOpenCode, protocol.KindPi, protocol.KindDSH}
+		wanted = []protocol.AgentKind{protocol.KindClaudeCode, protocol.KindCodex, protocol.KindOpenCode, protocol.KindPi, protocol.KindDSH, protocol.KindDoubao, protocol.KindWorkBuddy}
 	}
 	seen := map[protocol.AgentKind]bool{}
 	backends := make([]chat.Backend, 0, len(wanted))
@@ -90,6 +93,14 @@ func New(cfg Config) (*chat.Service, error) {
 		case protocol.KindDSH:
 			backends = append(backends, dsh.New(dsh.Options{
 				Bin: cfg.DSHPath, DefaultCwd: cfg.RootDir, DataDir: cfg.DataDir, IdleTimeout: idle,
+			}, deps))
+		case protocol.KindDoubao:
+			backends = append(backends, acpclient.NewDoubao(acpclient.Options{
+				Bin: cfg.DoubaoPath, DefaultCwd: cfg.RootDir, IdleTimeout: idle,
+			}, deps))
+		case protocol.KindWorkBuddy:
+			backends = append(backends, acpclient.NewWorkBuddy(acpclient.Options{
+				Bin: cfg.WorkBuddyPath, DefaultCwd: cfg.RootDir, DataDir: cfg.DataDir, IdleTimeout: idle,
 			}, deps))
 		default:
 			_ = registry.Close()

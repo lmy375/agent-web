@@ -4,7 +4,7 @@
  * check on `agent_kind` anywhere outside the identity chip is a defect.
  */
 
-export type AgentKind = 'claude_code' | 'codex' | 'opencode' | 'pi' | 'dsh'
+export type AgentKind = 'claude_code' | 'codex' | 'opencode' | 'pi' | 'dsh' | 'doubao' | 'workbuddy'
 export type ContextBoundaryReason = 'auto_compaction' | 'manual_compaction'
 export type Locale = 'en' | 'zh'
 export type NoticeKind = 'rate_limit'

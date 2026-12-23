@@ -1,9 +1,10 @@
-import { Bot } from 'lucide-react'
 import claudeCodeIcon from '@/assets/agents/claude-code.svg'
 import codexIcon from '@/assets/agents/codex.svg'
+import doubaoIcon from '@/assets/agents/doubao.svg'
 import dshIcon from '@/assets/agents/dsh.svg'
 import opencodeIcon from '@/assets/agents/opencode.svg'
 import piIcon from '@/assets/agents/pi.svg'
+import workbuddyIcon from '@/assets/agents/workbuddy.svg'
 import type { AgentKind } from '@/lib/protocol'
 import { cn } from '@/lib/utils'
 
@@ -18,6 +19,8 @@ const marks: Record<AgentKind, { src: string; label: string }> = {
   dsh: { src: dshIcon, label: 'DeepSeek Harness' },
   opencode: { src: opencodeIcon, label: 'OpenCode' },
   pi: { src: piIcon, label: 'Pi' },
+  doubao: { src: doubaoIcon, label: '豆包' },
+  workbuddy: { src: workbuddyIcon, label: 'WorkBuddy' },
 }
 
 export function AgentMark({ kind, label, className }: { kind: AgentKind; label?: string; className?: string }) {
@@ -33,9 +36,7 @@ export function AgentMark({ kind, label, className }: { kind: AgentKind; label?:
         className,
       )}
     >
-      {mark
-        ? <img src={mark.src} alt="" aria-hidden="true" className="h-full w-full object-contain" draggable={false} />
-        : <Bot aria-hidden="true" className="h-full w-full" strokeWidth={1.5} />}
+      <img src={mark.src} alt="" aria-hidden="true" className="h-full w-full object-contain" draggable={false} />
     </span>
   )
 }

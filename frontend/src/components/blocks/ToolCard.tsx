@@ -29,7 +29,13 @@ export function ToolCard({ block, active, renderChildren }: {
   const [open, setOpen] = useState(false)
   const panelId = useId()
   const input = block.partialJson ? tryParse(block.partialJson) ?? block.input : block.input
-  const summary = toolPreview(block.toolKind, block.name, input, locale).replace(/\s+/g, ' ')
+  const preview = toolPreview(block.toolKind, block.name, input, locale).replace(/\s+/g, ' ')
+  // Doubao's ACP tool calls omit rawInput; its title/description is still the
+  // only readable summary of what the command did.
+  const summary = preview || (block.toolKind === 'shell' ? block.name : '')
+  const partial = block.partialJson?.trim() ? block.partialJson : undefined
+  const hasInput = Object.keys(input).length > 0
+  const inputText = partial ?? (hasInput ? JSON.stringify(input, null, 2) : block.name)
   const done = block.result !== undefined
   const failed = block.result?.isError === true
   const running = !done && active
@@ -67,7 +73,7 @@ export function ToolCard({ block, active, renderChildren }: {
             <span>{t('activity.input')}</span>
           </div>
           <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all rounded-xl border border-rule bg-paper p-3 font-mono text-xs leading-6">
-            {block.partialJson ?? JSON.stringify(input, null, 2)}
+            {inputText}
           </pre>
           <div className="mb-2 mt-4 text-xs text-ink-faint">{t('activity.output')}</div>
           {output ? (

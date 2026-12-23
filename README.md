@@ -6,8 +6,10 @@ A remote, browser-based UI for the coding agents installed on one machine.
 Today that is [Claude Code](https://docs.anthropic.com/en/docs/claude-code),
 [Codex](https://developers.openai.com/codex/cli),
 [OpenCode](https://opencode.ai),
-[Pi](https://github.com/earendil-works/pi) and
-[DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) —
+[Pi](https://github.com/earendil-works/pi),
+[DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh),
+[豆包](https://www.npmjs.com/package/@bytedance/doubao-cli) and
+[WorkBuddy](https://www.npmjs.com/package/@tencent-ai/codebuddy-code) —
 different processes, different wire protocols, one chat.
 
 Single user, no accounts. Run it on localhost or behind a private network / VPN.
@@ -21,7 +23,9 @@ Single user, no accounts. Run it on localhost or behind a private network / VPN.
 └──────────────────────┘                                 │     ├── codex ─────── codex ────┼─► JSON-RPC stdio
                                                          │     ├── opencode ──── opencode ─┼─► HTTP + SSE
                                                          │     ├── pi ────────── pi ───────┼─► JSON lines stdio
-                                                         │     └── dsh ───────── dsh ──────┼─► JSON-RPC stdio
+                                                         │     ├── dsh ───────── dsh ──────┼─► JSON-RPC stdio
+                                                         │     └── acpclient ─── doubao /  ┼─► ACP stdio
+                                                         │                       codebuddy│
                                                          └──────────────────────────────────┘
 ```
 
@@ -79,6 +83,8 @@ works: the same transcript, the same permission card, the same composer.
 | OpenCode | `npm i -g opencode-ai` | `opencode auth login` | `opencode models` | 1.18.31 |
 | Pi | `npm i -g @earendil-works/pi-coding-agent` | `pi`, then `/login` | `pi --list-models` | 0.85.1 |
 | DeepSeek Harness | `npm i -g @deepseek-ai/dsh` | sign in with a DeepSeek account in DSH, or set `DEEPSEEK_API_KEY` | `dsh --version` | 0.3.0-rc.3 |
+| 豆包 | `npm i -g @bytedance/doubao-cli --foreground-scripts` | `doubao login` | `doubao auth status` | 2.41.1 |
+| WorkBuddy | `npm i -g @tencent-ai/codebuddy-code` | `codebuddy` | `codebuddy --version` | 2.191.5 |
 
 An agent that is missing or signed out still appears in the UI, greyed out with
 the reason — the others keep working.
@@ -148,8 +154,9 @@ value that means nothing to it. The knobs are the harness's: Claude Code offers
 `permission-mode` and `effort`, Codex offers `approvalPolicy` and `sandbox`
 separately because that is how the app-server asks, OpenCode offers the
 `agent` list its own config defines, Pi offers `thinking`, the level
-`pi --thinking` takes, and DeepSeek Harness offers `reasoning_effort`, the
-levels its profile reports. Every option defaults to what that agent
+`pi --thinking` takes, DeepSeek Harness offers `reasoning_effort`, the
+levels its profile reports, 豆包 offers `permission-mode` and `effort`, and
+WorkBuddy offers `permission-mode` and `thought_level`. Every option defaults to what that agent
 reports and can be changed later from the composer.
 
 The working directory is the one choice a thread cannot revisit, so the dialog
@@ -183,6 +190,8 @@ descriptor and shown beside it in the same dialog.
 | OpenCode | yes | no | the message's `system`, carried alongside the server's own baseline |
 | Pi | yes | yes | `--append-system-prompt` / `--system-prompt` |
 | DeepSeek Harness | yes | no | a generated `--patch` overlay sets the system-prompt entry's `personaSuffix` alongside its default `personaPrefix` |
+| 豆包 | no | no | not supported by its ACP server |
+| WorkBuddy | no | no | not supported by its ACP server |
 
 A thread is given the prompt as it stood when the thread was created, and keeps
 it: **editing the setting reaches the threads started next, never the
@@ -213,6 +222,8 @@ endpoint and model in place of its own:
 | OpenCode | `OPENCODE_CONFIG_CONTENT` declares an `agent-web` provider and its single model; prompts name `agent-web/<model>` |
 | Pi | a generated `<AGENT_WEB_DATA_DIR>/pi-agent/models.json` provider, selected with `PI_CODING_AGENT_DIR` |
 | DeepSeek Harness | a generated `<AGENT_WEB_DATA_DIR>/dsh` `--patch` overlay declares an `agent-web` provider (`openai-completions`, key in `AGENT_WEB_DSH_API_KEY`) and selects `agent-web/<model>` |
+| 豆包 | no endpoint override; the CLI signs in with its own account and lists its own models |
+| WorkBuddy | a generated `<AGENT_WEB_DATA_DIR>/workbuddy/models.json` and `CODEBUDDY_CONFIG_DIR`, with `CODEBUDDY_MODEL` and the API key passed through the environment; its `projects` directory links to the owner's own so transcripts stay shared, and no account login is needed while active |
 
 The agent runtime descriptors are probed again under the new configuration, so
 the model picker shows the configured model, and a running process started
@@ -220,7 +231,7 @@ under the old configuration is restarted with the new environment before its
 next prompt. Threads that followed the override are moved to the new model when
 it is switched, and return to their harness's default model when the override is
 cleared. Claude Code needs an endpoint that speaks the Anthropic Messages API;
-all the others use the OpenAI-compatible routes.
+the agents that honour the override use the OpenAI-compatible routes.
 
 ## Interface language
 
@@ -246,9 +257,9 @@ Environment variables prefixed `AGENT_WEB_`, read from the environment or from a
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `AGENT_WEB_ROOT_DIR` | `~/agent-web-workspace` | Default working directory for new threads; the picker can choose any other |
-| `AGENT_WEB_DATA_DIR` | `~/.agent-web` | Thread registry, auth secret, and the generated Pi model directory and DSH patch files |
-| `AGENT_WEB_AGENTS` | all | Comma-separated kinds to expose, in order: `claude_code,codex,opencode,pi,dsh` |
-| `AGENT_WEB_CLAUDE_PATH` / `CODEX_PATH` / `OPENCODE_PATH` / `PI_PATH` / `DSH_PATH` | on `PATH` | Explicit harness binaries |
+| `AGENT_WEB_DATA_DIR` | `~/.agent-web` | Thread registry, auth secret, and the generated Pi, DSH and WorkBuddy model config directories |
+| `AGENT_WEB_AGENTS` | all | Comma-separated kinds to expose, in order: `claude_code,codex,opencode,pi,dsh,doubao,workbuddy` |
+| `AGENT_WEB_CLAUDE_PATH` / `CODEX_PATH` / `OPENCODE_PATH` / `PI_PATH` / `DSH_PATH` / `DOUBAO_PATH` / `WORKBUDDY_PATH` | on `PATH` | Explicit harness binaries |
 | `AGENT_WEB_CLAUDE_OAUTH_TOKEN` | unset | Token from `claude setup-token`, when there is no `claude login` |
 | `AGENT_WEB_IDLE_TIMEOUT_S` | `900` | Seconds before an idle harness process is stopped |
 | `AGENT_WEB_HOST` / `AGENT_WEB_PORT` | `127.0.0.1` / `8000` | Bind address |
@@ -396,6 +407,13 @@ only changes the envelope and does not translate update fields.
   command answered by id. A new thread pins pi's session id to its own; a
   reaped thread reopens the session file pi named with `--session`, and
   history is read straight from that file.
+- [agent-one/agents/acpclient](agent-one/agents/acpclient) — ACP over stdio
+  shared by 豆包 (`doubao acp serve`) and WorkBuddy (`codebuddy --acp`), one
+  subprocess per live thread, reaped when idle and resumed with `session/load`.
+  New threads come from `session/new`, approvals and plan exits from
+  `session/request_permission`, and WorkBuddy's history is read from its local
+  JSONL transcript. WorkBuddy follows the workspace model override through a
+  generated `models.json`; 豆包 keeps its account models.
 - [agent-one/agents/dsh](agent-one/agents/dsh) — `dsh --profile sdk`,
   one subprocess per live thread speaking newline-delimited JSON-RPC 2.0 over
   stdio, with approvals and questions answered as JSON-RPC responses. A
