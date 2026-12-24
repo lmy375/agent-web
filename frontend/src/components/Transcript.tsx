@@ -50,9 +50,11 @@ export function Transcript({
             <Button size="sm" variant="quiet" onClick={onLoadOlder}>{t('loadEarlier')}</Button>
           </div>
         )}
-        {!items.length && <div className="flex min-h-[35vh] flex-col items-center justify-center text-center">
-          <MessageSquare size={28} strokeWidth={1.3} className="mb-4 text-ink-faint" />
-          <h2 className="text-xl font-medium tracking-tight">{t('freshStart')}</h2>
+        {!items.length && <div className="flex min-h-[42vh] flex-col items-center justify-center text-center">
+          <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-running/[0.09] ring-8 ring-running/[0.04]">
+            <MessageSquare size={24} strokeWidth={1.7} className="text-running" />
+          </div>
+          <h2 className="text-[22px] font-semibold tracking-[-0.02em]">{t('freshStart')}</h2>
           <p className="mt-2 text-sm text-ink-faint">{t('freshStartHint')}</p>
         </div>}
         {renderItems(items, active)}
@@ -118,8 +120,8 @@ function ItemView({ item }: { item: Exclude<Item, { kind: 'assistant' }> }) {
       const images = item.blocks.filter((b): b is ImageBlock => b.type === 'image')
       return (
         <div className="group/message my-6 ml-auto w-fit max-w-[90%]">
-          <div className="rounded-2xl bg-paper px-5 py-3.5">
-            {text && <div className="whitespace-pre-wrap break-words text-[0.9375rem] leading-relaxed">{text}</div>}
+          <div className="rounded-[20px] bg-paper px-5 py-3.5">
+            {text && <div className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{text}</div>}
             <Images blocks={images} />
           </div>
           <MessageActions text={text} className="justify-end" />
@@ -129,7 +131,7 @@ function ItemView({ item }: { item: Exclude<Item, { kind: 'assistant' }> }) {
 
     case 'note':
       return (
-        <div className="my-5 flex items-center gap-3 text-[0.6875rem] text-ink-faint">
+        <div className="my-5 flex items-center gap-3 text-[11px] text-ink-faint">
           <span className="h-px flex-1 bg-rule" />
           <span>{noteLabel(item, t, locale)}</span>
           <span className="h-px flex-1 bg-rule" />
@@ -138,10 +140,10 @@ function ItemView({ item }: { item: Exclude<Item, { kind: 'assistant' }> }) {
 
     case 'alert':
       return (
-        <div className="my-4 rounded-[6px] border border-failed/35 bg-failed/[0.06] px-3 py-2 text-[0.8125rem] text-failed">
-          <span className="font-mono text-[0.6875rem] opacity-70">{item.code}</span>
+        <div className="my-4 rounded-2xl border border-failed/25 bg-failed/[0.05] px-4 py-3 text-[13px] text-failed">
+          <span className="font-mono text-[11px] opacity-70">{item.code}</span>
           <div className="mt-0.5 whitespace-pre-wrap">{formatError({ code: item.code, message: item.message })}</div>
-          {item.fatal && <div className="mt-1 text-[0.75rem] opacity-80">{t('reconnecting')}</div>}
+          {item.fatal && <div className="mt-1 text-xs opacity-80">{t('reconnecting')}</div>}
         </div>
       )
   }

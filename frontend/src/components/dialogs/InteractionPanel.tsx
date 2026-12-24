@@ -34,10 +34,10 @@ export function InteractionPanel({
 
 export function Ask({ title, children, actions }: { title: string; children?: React.ReactNode; actions: React.ReactNode }) {
   return (
-    <section className="overflow-hidden rounded-[6px] border border-waiting/40 bg-waiting/[0.07]">
-      <header className="border-b border-waiting/25 px-3.5 py-2 text-[0.8125rem] font-medium text-ink">{title}</header>
-      {children && <div className="px-3.5 py-2.5">{children}</div>}
-      <footer className="flex flex-wrap gap-2 px-3.5 pb-3 pt-1">{actions}</footer>
+    <section className="overflow-hidden rounded-[22px] border border-waiting/30 bg-surface shadow-[0_4px_20px_-10px_rgba(0,0,0,0.12)]">
+      <header className="border-b border-waiting/20 bg-waiting/[0.06] px-4 py-2.5 text-[13px] font-semibold text-ink">{title}</header>
+      {children && <div className="px-4 py-3.5">{children}</div>}
+      <footer className="flex flex-wrap gap-2 px-4 pb-4 pt-1">{actions}</footer>
     </section>
   )
 }

@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"encoding/json"
 	"net/url"
 	"strings"
 )
@@ -44,21 +45,44 @@ type SystemPrompt struct {
 
 // ModelConfig is the owner's own model endpoint. BaseURL speaks the OpenAI
 // wire format (usually ending in /v1) and is also the address GET /models is
-// read from; APIKey may be empty for local endpoints. An empty BaseURL and
-// Model means no override, and every harness keeps its own configured default.
+// read from; APIKey may be empty for local endpoints. Enabled decides whether
+// every harness is pointed at this endpoint; while it is off the owner's values
+// stay saved and each harness keeps its own subscription or default model.
 type ModelConfig struct {
+	Enabled bool   `json:"enabled"`
 	BaseURL string `json:"base_url"`
 	APIKey  string `json:"api_key"`
 	Model   string `json:"model"`
 }
 
+// UnmarshalJSON keeps settings stored before Enabled existed active when they
+// already named an endpoint and a model.
+func (c *ModelConfig) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		Enabled *bool  `json:"enabled"`
+		BaseURL string `json:"base_url"`
+		APIKey  string `json:"api_key"`
+		Model   string `json:"model"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	enabled := wire.BaseURL != "" || wire.Model != ""
+	if wire.Enabled != nil {
+		enabled = *wire.Enabled
+	}
+	*c = ModelConfig{Enabled: enabled, BaseURL: wire.BaseURL, APIKey: wire.APIKey, Model: wire.Model}
+	return nil
+}
+
 // Active reports whether this configuration replaces the harnesses' own model.
-func (c ModelConfig) Active() bool { return c.BaseURL != "" && c.Model != "" }
+func (c ModelConfig) Active() bool { return c.Enabled && c.BaseURL != "" && c.Model != "" }
 
 // Clean trims what an owner can accidentally type around the values. The
 // trailing slash of a base URL is dropped so joining a path never doubles it.
 func (c ModelConfig) Clean() ModelConfig {
 	return ModelConfig{
+		Enabled: c.Enabled,
 		BaseURL: strings.TrimRight(strings.TrimSpace(c.BaseURL), "/"),
 		APIKey:  strings.TrimSpace(c.APIKey),
 		Model:   strings.TrimSpace(c.Model),
@@ -91,10 +115,13 @@ func ValidBaseURL(raw string) bool {
 }
 
 func (c ModelConfig) validate() error {
-	if (c.BaseURL == "") != (c.Model == "") {
+	if !c.Enabled {
+		return nil
+	}
+	if c.BaseURL == "" || c.Model == "" {
 		return Errorf(CodeSettingsInvalid, "a model configuration needs both a base URL and a model")
 	}
-	if c.BaseURL != "" && !ValidBaseURL(c.BaseURL) {
+	if !ValidBaseURL(c.BaseURL) {
 		return Errorf(CodeSettingsInvalid, "model base URL must be an http(s) URL")
 	}
 	return nil

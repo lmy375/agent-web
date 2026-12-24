@@ -1,8 +1,8 @@
 import type { DisplayError } from '@/i18n/core'
 import { useI18n } from '@/i18n'
 import { ArrowLeft } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useThread } from '@/store/thread'
 import { useShallow } from 'zustand/react/shallow'
 import { useWorkspace } from '@/store/workspace'
@@ -15,15 +15,23 @@ import { AgentMark } from './AgentMark'
 import { SystemMonitor } from './SystemMonitor'
 import { PanelToggle } from './PanelToggle'
 import { Button } from './ui/button'
-import { isWorking } from '@/lib/protocol'
-import { baseName, cn, homeRelative } from '@/lib/utils'
+import { isWorking, type ImageBlock } from '@/lib/protocol'
+import { cn } from '@/lib/utils'
+
+interface InitialPrompt {
+  text: string
+  images: ImageBlock[]
+}
 
 export function ThreadView({ sidebarOpen }: { sidebarOpen: boolean }) {
   const { t, formatError } = useI18n()
   const { id = '' } = useParams()
   const navigate = useNavigate()
-  const { config, descriptor, rename, threads } = useWorkspace()
+  const location = useLocation()
+  const { descriptor, rename, threads } = useWorkspace()
   const thread = useThread(useShallow((s) => ({
+    id: s.id,
+    loading: s.loading,
     summary: s.summary,
     transcript: s.transcript,
     pending: s.pending,
@@ -42,13 +50,34 @@ export function ThreadView({ sidebarOpen }: { sidebarOpen: boolean }) {
     clearError: s.clearError,
   })))
   const open = useThread((s) => s.open)
+  const promptThread = useThread((s) => s.prompt)
   const [renaming, setRenaming] = useState(false)
+  const [handoff] = useState<{ threadID: string; prompt: InitialPrompt } | null>(() => {
+    const prompt = (location.state as { initialPrompt?: InitialPrompt } | null)?.initialPrompt
+    return prompt ? { threadID: id, prompt } : null
+  })
+  const sentInitial = useRef(false)
 
   useEffect(() => open(id), [id, open])
+
+  // Drop the handoff from history so a reload or a back step does not send it twice.
+  useEffect(() => {
+    if (!handoff) return
+    navigate(location.pathname, { replace: true, state: null })
+  }, [handoff, location.pathname, navigate])
 
   // The directory row is the freshest source of run state, since it also
   // arrives while this thread's own stream is reconnecting.
   const summary = threads.find((t) => t.thread_id === id) ?? thread.summary
+
+  // A prompt typed on the new-conversation page starts the thread once the
+  // stream and history for it are in place.
+  useEffect(() => {
+    if (!handoff || sentInitial.current || handoff.threadID !== id) return
+    if (thread.id !== id || thread.loading || !summary) return
+    sentInitial.current = true
+    void promptThread(handoff.prompt.text, handoff.prompt.images)
+  }, [handoff, id, summary, promptThread, thread.id, thread.loading])
   const agent = summary ? descriptor(summary.agent_kind) : undefined
   // `prompting` covers the gap a cold harness opens: the prompt is on screen
   // and sent, but no run state has come back to say a turn is under way. The
@@ -64,11 +93,13 @@ export function ThreadView({ sidebarOpen }: { sidebarOpen: boolean }) {
 
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-surface">
-      <header className={cn('flex h-16 shrink-0 items-center gap-3 px-5 md:px-7', !sidebarOpen && 'md:pl-16')}>
+      <header className={cn('flex h-14 shrink-0 items-center gap-3 px-5 md:px-7', !sidebarOpen && 'md:pl-16')}>
         <Link to="/" className="-ml-1 px-1 text-ink-faint hover:text-ink md:hidden" aria-label={t('backToThreads')}>
           <ArrowLeft size={19} />
         </Link>
-        <AgentMark kind={summary.agent_kind} label={agent?.label} />
+        <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-paper">
+          <AgentMark kind={summary.agent_kind} label={agent?.label} className="h-[18px] w-[18px]" />
+        </span>
         {renaming ? (
           <input
             autoFocus
@@ -83,16 +114,13 @@ export function ThreadView({ sidebarOpen }: { sidebarOpen: boolean }) {
               if (e.key === 'Enter') e.currentTarget.blur()
               if (e.key === 'Escape') setRenaming(false)
             }}
-            className="min-w-0 flex-1 rounded-[4px] bg-sunken px-1.5 py-0.5 text-[0.875rem] focus-visible:outline-none"
+            className="min-w-0 flex-1 rounded-lg bg-sunken px-2 py-1 text-[14px] focus-visible:outline-none"
           />
         ) : (
-          <button onClick={() => setRenaming(true)} className="min-w-0 truncate text-[15px] font-medium hover:underline" title={t('rename')}>
-            {summary.title ?? <span className="text-ink-soft">{t('untitled')}</span>}
+          <button onClick={() => setRenaming(true)} className="min-w-0 truncate text-[15px] font-semibold tracking-tight hover:underline" title={t('rename')}>
+            {summary.title ?? <span className="font-normal text-ink-soft">{t('untitled')}</span>}
           </button>
         )}
-        <span className="hidden max-w-48 shrink truncate rounded-md bg-sunken px-2 py-1 text-xs text-ink-soft lg:block" title={homeRelative(summary.cwd, config?.home_dir ?? null)}>
-          {baseName(summary.cwd)}
-        </span>
         <div className="flex-1" />
         <SystemMonitor />
         <PanelToggle />
@@ -120,7 +148,7 @@ export function ThreadView({ sidebarOpen }: { sidebarOpen: boolean }) {
       />
 
       {thread.error && (
-        <div className="border-t border-failed/30 bg-failed/[0.08] px-5 py-1.5">
+        <div className="border-t border-failed/20 bg-failed/[0.05] px-5 py-2">
           <div className="mx-auto flex w-full max-w-[960px] items-center justify-between gap-3 text-xs text-failed">
             <span>{formatError(thread.error)}</span>
             <button onClick={thread.clearError} className="shrink-0 opacity-70 hover:opacity-100">{t('dismiss')}</button>
@@ -148,7 +176,7 @@ function Missing({ message, onBack }: { message: DisplayError; onBack: () => voi
   const { t, formatError } = useI18n()
   return (
     <main className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-      <p className="text-[0.875rem] text-ink-soft">{formatError(message)}</p>
+      <p className="text-[14px] text-ink-soft">{formatError(message)}</p>
       <Button onClick={onBack}>{t('backToThreadList')}</Button>
     </main>
   )

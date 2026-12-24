@@ -32,7 +32,7 @@ export function PermissionCard({
         </>
       }
     >
-      <pre className="overflow-x-auto whitespace-pre-wrap font-mono text-[0.8125rem] leading-relaxed text-ink">
+      <pre className="overflow-x-auto whitespace-pre-wrap font-mono text-[13px] leading-relaxed text-ink">
         {summary || JSON.stringify(payload.tool_input, null, 2)}
       </pre>
       {payload.suggestions.length > 0 && (
@@ -44,8 +44,8 @@ export function PermissionCard({
                 key={suggestion.rule}
                 onClick={() => setRemembered(on ? null : suggestion.rule)}
                 className={
-                  'rounded-[4px] border px-2 py-1 font-mono text-[0.6875rem] ' +
-                  (on ? 'border-ink bg-ink text-paper' : 'border-rule bg-surface text-ink-soft hover:border-ink-faint')
+                  'rounded-full border px-3 py-1 font-mono text-[11px] transition-colors ' +
+                  (on ? 'border-ink bg-ink text-white' : 'border-rule bg-surface text-ink-soft hover:border-ink-faint')
                 }
               >
                 {suggestion.rule}

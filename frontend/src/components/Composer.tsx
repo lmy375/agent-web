@@ -6,10 +6,12 @@ import type { AgentDescriptor, ContextUsage, ImageBlock, OptionGroup, ThreadOpti
 import { api } from '@/lib/api'
 import { imageFiles, toAttachment, toBlock, attachmentSrc, type Attachment } from '@/lib/images'
 import { ContextMeter } from './ContextMeter'
+import { AgentMark } from './AgentMark'
+import { useWorkspace } from '@/store/workspace'
 import { Button } from './ui/button'
 import { Picker } from './ui/field'
 import { modelChoices, settingValue } from '@/lib/descriptors'
-import { cn, displayGroup } from '@/lib/utils'
+import { cn, displayGroup, homeRelative } from '@/lib/utils'
 
 interface ComposerProps {
   thread: ThreadSummary
@@ -36,6 +38,7 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
   const [menu, setMenu] = useState<Menu>(null)
   const [fileResult, setFileResult] = useState<{ query: string; paths: string[] }>({ query: '', paths: [] })
   const [highlight, setHighlight] = useState(0)
+  const home = useWorkspace((s) => s.config?.home_dir ?? null)
   const fileInput = useRef<HTMLInputElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
 
@@ -180,6 +183,7 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
   const groupPicker = (group: OptionGroup) => (
     <Picker
       key={group.id}
+      variant="chip"
       title={group.label}
       value={setting(group.id)}
       options={group.options}
@@ -189,43 +193,34 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
 
   return (
     <div className="shrink-0 bg-surface">
-      <div className="conversation-width px-4 pb-3 pt-2 md:px-10 md:pb-4">
-        <div className="mb-2 flex min-w-0 items-center gap-2 px-1 font-mono text-[11px] text-ink-faint">
-          <FolderOpen size={12} strokeWidth={1.6} className="shrink-0" aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate" title={thread.cwd}>{thread.cwd}</span>
+      <div className="conversation-width px-4 pb-3 pt-1 md:px-10 md:pb-5">
+        <div className="mb-2 flex min-w-0 flex-wrap items-center gap-2 px-1">
+          <span className="flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-paper px-2.5 py-1.5 text-xs text-ink-soft">
+            <AgentMark kind={thread.agent_kind} label={descriptor?.label} className="h-4 w-4" />
+            <span className="truncate">{descriptor?.label ?? thread.agent_kind}</span>
+          </span>
+          <span className="flex min-w-0 max-w-[24rem] items-center gap-1.5 rounded-full bg-running/[0.08] px-2.5 py-1.5 text-xs text-running" title={thread.cwd}>
+            <FolderOpen size={13} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+            <span className="truncate font-mono">{homeRelative(thread.cwd, home)}</span>
+          </span>
           {branch && (
-            <span className="flex shrink-0 items-center gap-1 text-ink-soft" title={branch}>
-              <GitBranch size={12} strokeWidth={1.6} className="shrink-0" aria-hidden="true" />
+            <span className="flex max-w-[12rem] min-w-0 items-center gap-1.5 rounded-full bg-paper px-2.5 py-1.5 text-xs text-ink-soft" title={branch}>
+              <GitBranch size={13} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
               <span className="truncate">{branch}</span>
             </span>
           )}
         </div>
+
         {problem && (
-          <div className="mb-2 flex items-center justify-between rounded-[4px] bg-failed/10 px-2 py-1 text-xs text-failed">
+          <div className="mb-2 flex items-center justify-between rounded-xl bg-failed/10 px-3 py-1.5 text-xs text-failed">
             {formatError(problem)}
-            <button onClick={() => setProblem(null)} className="opacity-70 hover:opacity-100">{t('dismiss')}</button>
+            <button onClick={() => setProblem(null)} className="ml-3 shrink-0 opacity-70 hover:opacity-100">{t('dismiss')}</button>
           </div>
         )}
 
-        {attachments.length > 0 && (
-          <div className="mb-2 flex flex-wrap gap-1.5">
-            {attachments.map((a) => (
-              <button
-                key={a.id}
-                onClick={() => setAttachments((current) => current.filter((x) => x.id !== a.id))}
-                title={t('removeImage', { name: a.name || t('pastedImage') })}
-                className="group relative"
-              >
-                <img src={attachmentSrc(a)} alt={a.name || t('pastedImage')} className="h-12 w-12 rounded-[4px] border border-rule object-cover" />
-                <span className="absolute inset-0 hidden items-center justify-center rounded-[4px] bg-ink/70 text-xs text-paper group-hover:flex">{t('remove')}</span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        <div className="relative rounded-2xl border border-ink-faint/45 bg-surface shadow-[0_3px_16px_-5px_#26262418] transition-[border-color,box-shadow] focus-within:border-ink-faint focus-within:shadow-[0_3px_20px_-5px_#26262425]">
+        <div className="relative rounded-[26px] border border-rule bg-surface shadow-[0_8px_30px_-12px_rgba(0,0,0,0.14),0_1px_2px_rgba(0,0,0,0.04)] transition-[border-color,box-shadow] focus-within:border-rule focus-within:shadow-[0_12px_38px_-14px_rgba(0,0,0,0.18),0_1px_2px_rgba(0,0,0,0.04)]">
           {menu && suggestions.length > 0 && (
-            <ul className="absolute bottom-full left-0 z-10 mb-1 max-h-64 w-full overflow-y-auto rounded-[6px] border border-rule bg-surface py-1 shadow-sm">
+            <ul className="absolute bottom-full left-0 z-10 mb-2 max-h-64 w-full overflow-y-auto rounded-2xl border border-rule bg-surface p-1.5 shadow-[0_14px_44px_-14px_rgba(0,0,0,0.24)]">
               {suggestions.map((s, i) => (
                 <li key={s.value}>
                   <button
@@ -235,7 +230,7 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
                     }}
                     onMouseEnter={() => setHighlight(i)}
                     className={cn(
-                      'flex w-full items-baseline gap-2 px-3 py-1 text-left',
+                      'flex w-full items-baseline gap-2 rounded-xl px-3 py-1.5 text-left',
                       i === highlight && 'bg-sunken',
                     )}
                   >
@@ -245,6 +240,22 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
                 </li>
               ))}
             </ul>
+          )}
+
+          {attachments.length > 0 && (
+            <div className="flex flex-wrap gap-2 px-5 pt-4">
+              {attachments.map((a) => (
+                <button
+                  key={a.id}
+                  onClick={() => setAttachments((current) => current.filter((x) => x.id !== a.id))}
+                  title={t('removeImage', { name: a.name || t('pastedImage') })}
+                  className="group relative"
+                >
+                  <img src={attachmentSrc(a)} alt={a.name || t('pastedImage')} className="h-14 w-14 rounded-xl border border-rule object-cover" />
+                  <span className="absolute inset-0 hidden items-center justify-center rounded-xl bg-ink/70 text-xs text-white group-hover:flex">{t('remove')}</span>
+                </button>
+              ))}
+            </div>
           )}
 
           <textarea
@@ -272,32 +283,29 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
                 void attach(images)
               }
             }}
-            className="block min-h-16 w-full resize-none bg-transparent py-5 pl-4 pr-14 text-[15px] leading-relaxed text-ink placeholder:text-ink-faint focus-visible:outline-none md:pl-5"
+            className="block min-h-[68px] w-full resize-none bg-transparent px-5 pb-1 pt-4 text-[15px] leading-7 text-ink placeholder:text-ink-faint focus-visible:outline-none"
           />
 
-          <div className="absolute bottom-3 right-3">
+          <div className="flex flex-wrap items-center gap-x-1 gap-y-2 px-3.5 pb-3 pt-1">
+            {!!capabilities?.max_images_per_prompt && (
+              <>
+                <input ref={fileInput} type="file" accept="image/*" multiple className="hidden" onChange={(event) => { void attach(Array.from(event.target.files ?? [])); event.target.value = '' }} />
+                <Button variant="quiet" size="icon" className="h-8 w-8 shrink-0" onClick={() => fileInput.current?.click()} aria-label={t('attachImages')} title={t('attachImages')}><Plus size={18} strokeWidth={1.7} /></Button>
+              </>
+            )}
+            {otherGroups.map(groupPicker)}
+            <ContextMeter usage={usage} lastTurn={lastTurn} className="ml-0.5" />
+            <span className="ml-1 hidden items-center gap-1 text-[11px] text-ink-faint xl:flex"><CornerDownLeft size={12} />{t('enterToSend')}</span>
+            <div className="flex-1" />
+            {modelOptions.length > 0 && <Picker title={t('model')} value={model} options={modelOptions} onChange={(model) => onOptions({ model })} />}
+            {reasoningGroups.map(groupPicker)}
+            {canSteer && canInterrupt && <Button size="sm" variant="quiet" onClick={onInterrupt}><Square size={11} />{t('stop')}</Button>}
             {busy && !canSteer && canInterrupt ? (
-              <Button size="icon" onClick={onInterrupt} aria-label={t('stopResponse')} title={t('stopResponse')} className="rounded-full"><Square size={13} fill="currentColor" /></Button>
+              <Button size="icon" onClick={onInterrupt} aria-label={t('stopResponse')} title={t('stopResponse')} className="h-9 w-9 shrink-0"><Square size={13} fill="currentColor" /></Button>
             ) : (
-              <Button size="icon" variant="solid" className="rounded-full" disabled={(!text.trim() && !attachments.length) || (busy && !canSteer)} onClick={() => void submit()} aria-label={canSteer ? t('steer') : t('sendMessage')} title={canSteer ? t('steer') : t('sendMessage')}><ArrowUp size={18} /></Button>
+              <Button size="icon" variant="solid" className="h-9 w-9 shrink-0" disabled={(!text.trim() && !attachments.length) || (busy && !canSteer)} onClick={() => void submit()} aria-label={canSteer ? t('steer') : t('sendMessage')} title={canSteer ? t('steer') : t('sendMessage')}><ArrowUp size={18} /></Button>
             )}
           </div>
-        </div>
-
-        <div className="mt-2 flex flex-wrap items-center gap-x-1 gap-y-2 px-1">
-          {otherGroups.map(groupPicker)}
-          {!!capabilities?.max_images_per_prompt && (
-            <>
-              <input ref={fileInput} type="file" accept="image/*" multiple className="hidden" onChange={(event) => { void attach(Array.from(event.target.files ?? [])); event.target.value = '' }} />
-              <Button variant="quiet" size="icon" onClick={() => fileInput.current?.click()} aria-label={t('attachImages')} title={t('attachImages')}><Plus size={18} strokeWidth={1.5} /></Button>
-            </>
-          )}
-          <span className="ml-1 hidden items-center gap-1 text-[11px] text-ink-faint xl:flex"><CornerDownLeft size={12} />{t('enterToSend')}</span>
-          <ContextMeter usage={usage} lastTurn={lastTurn} className="ml-1" />
-          <div className="flex-1" />
-          {modelOptions.length > 0 && <Picker title={t('model')} value={model} options={modelOptions} onChange={(model) => onOptions({ model })} />}
-          {reasoningGroups.map(groupPicker)}
-          {canSteer && canInterrupt && <Button size="sm" variant="quiet" onClick={onInterrupt}><Square size={11} />{t('stop')}</Button>}
         </div>
       </div>
     </div>

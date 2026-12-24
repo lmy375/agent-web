@@ -25,7 +25,7 @@ export function CopyButton({ text, className }: { text: string; className?: stri
       title={label}
       onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true), () => undefined)}
       className={cn(
-        'flex items-center rounded-[4px] p-1 text-ink-faint transition-colors hover:bg-sunken hover:text-ink-soft',
+        'flex items-center rounded-md p-1.5 text-ink-faint transition-colors hover:bg-sunken hover:text-ink-soft',
         className,
       )}
     >

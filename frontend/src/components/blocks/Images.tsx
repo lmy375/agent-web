@@ -10,7 +10,7 @@ export function Images({ blocks }: { blocks: ImageBlock[] }) {
           <img
             src={imageSrc(block)}
             alt=""
-            className="max-h-44 rounded-[4px] border border-rule object-contain"
+            className="max-h-44 rounded-xl border border-rule/70 object-contain"
           />
         </a>
       ))}

@@ -113,7 +113,7 @@ export function BrowserView({ root }: { root: string }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-rule/70 px-2">
+      <div className="flex h-11 shrink-0 items-center gap-1 border-b border-rule/60 px-2">
         <form
           className="flex min-w-0 flex-1 items-center gap-1"
           onSubmit={(event) => {
@@ -128,7 +128,7 @@ export function BrowserView({ root }: { root: string }) {
             value={address}
             spellCheck={false}
             onChange={(event) => setAddress(event.target.value)}
-            className="h-7 min-w-0 flex-1 font-mono text-[11px]"
+            className="h-7 min-w-0 flex-1 rounded-full px-3 font-mono text-[11px]"
           />
           <Button
             type="submit"
@@ -160,14 +160,14 @@ export function BrowserView({ root }: { root: string }) {
             rel="noreferrer"
             title={t('browserOpenNewTab')}
             aria-label={t('browserOpenNewTab')}
-            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ink-soft transition-colors hover:bg-rule/70 hover:text-ink"
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-ink-soft transition-colors hover:bg-rule/70 hover:text-ink"
           >
             <ExternalLink size={14} />
           </a>
         ) : (
           <span
             aria-hidden="true"
-            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ink-soft opacity-40"
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-ink-soft opacity-40"
           >
             <ExternalLink size={14} />
           </span>
@@ -203,7 +203,7 @@ export function BrowserView({ root }: { root: string }) {
                   href={view.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="mt-1 inline-flex h-7 items-center gap-1.5 rounded-lg border border-rule bg-surface px-2 text-xs text-ink transition-colors hover:bg-sunken"
+                  className="mt-1 inline-flex h-8 items-center gap-1.5 rounded-full border border-rule bg-surface px-3 text-xs text-ink transition-colors hover:bg-paper"
                 >
                   <ExternalLink size={13} />
                   {t('browserOpenNewTab')}

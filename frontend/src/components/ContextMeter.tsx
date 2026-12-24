@@ -26,7 +26,7 @@ export function ContextMeter({ usage, lastTurn, className }: { usage: ContextUsa
       <button
         type="button"
         aria-label={percent !== null ? `${t('contextUsage')} ${percent}%` : t('contextUsage')}
-        className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[0.6875rem] text-ink-faint transition-colors hover:bg-sunken hover:text-ink-soft focus-visible:bg-sunken"
+        className="flex items-center gap-1.5 rounded-full px-2 py-1.5 text-[11px] text-ink-faint transition-colors hover:bg-sunken hover:text-ink-soft focus-visible:bg-sunken"
       >
         {ratio !== null ? (
           <Ring ratio={ratio} />
@@ -50,7 +50,7 @@ export function ContextMeter({ usage, lastTurn, className }: { usage: ContextUsa
                 : t('tokenCount', { count: number(usage.total_tokens) })}
             </div>
             {usage.categories.length > 0 && (
-              <dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-3 border-t border-rule pt-2 text-ink-faint">
+              <dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-3 border-t border-rule/70 pt-2 text-ink-faint">
                 {usage.categories.map((category) => (
                   <Fragment key={category.name}>
                     <dt className="truncate">{category.name}</dt>
@@ -65,7 +65,7 @@ export function ContextMeter({ usage, lastTurn, className }: { usage: ContextUsa
           </>
         )}
         {cost != null && (
-          <div className={cn('flex items-baseline justify-between gap-2', usage && 'mt-2 border-t border-rule pt-2')}>
+          <div className={cn('flex items-baseline justify-between gap-2', usage && 'mt-2 border-t border-rule/70 pt-2')}>
             <span className="text-ink-soft">{t('lastTurnCost')}</span>
             <span className="font-mono text-ink">${cost.toFixed(3)}</span>
           </div>

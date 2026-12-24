@@ -145,7 +145,7 @@ export function SystemMonitor() {
         aria-label={summary}
         title={summary}
         className={cn(
-          'flex h-8 items-center gap-2.5 rounded-lg border border-rule/80 bg-paper/95 px-2.5 text-xs text-ink-soft shadow-sm backdrop-blur transition-colors hover:bg-sunken hover:text-ink',
+          'flex h-8 items-center gap-2.5 rounded-full bg-paper px-3 text-xs text-ink-soft transition-colors hover:bg-sunken hover:text-ink',
           open && 'bg-sunken text-ink',
         )}
       >
@@ -163,9 +163,9 @@ export function SystemMonitor() {
         <div
           role="dialog"
           aria-label={t('system')}
-          className="absolute right-0 top-full z-30 mt-2 flex max-h-[min(36rem,calc(100dvh-6rem))] w-[min(23rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-rule bg-paper shadow-xl"
+          className="absolute right-0 top-full z-30 mt-2 flex max-h-[min(36rem,calc(100dvh-6rem))] w-[min(23rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-rule bg-surface shadow-[0_20px_60px_-20px_rgba(0,0,0,0.26)]"
         >
-          <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-rule/70 px-4">
+          <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-rule/60 px-4">
             <span className="text-[11px] text-ink-faint">{t('sys.autoRefresh')}</span>
             <Button
               size="iconSm"
@@ -281,7 +281,7 @@ export function SystemMonitor() {
                 ) : (
                   <div className="space-y-2">
                     {info.gpus.map((gpu, index) => (
-                      <div key={`${gpu.name}:${index}`} className="space-y-1 rounded-lg border border-rule/70 bg-surface px-3 py-2">
+                      <div key={`${gpu.name}:${index}`} className="space-y-1 rounded-xl border border-rule/70 bg-paper px-3 py-2">
                         <div className="text-[13px] font-medium">{gpu.name}</div>
                         <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-ink-faint">
                           {gpu.vendor && <span>{gpu.vendor}</span>}

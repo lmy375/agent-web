@@ -180,7 +180,7 @@ export function FileBrowser({ root }: { root: string }) {
     return entries.map((entry) => (
       <div key={entry.path}>
         <div
-          className="group flex h-7 items-center rounded-md pr-1 text-[13px] text-ink-soft hover:bg-sunken/70 hover:text-ink"
+          className="group flex h-8 items-center rounded-lg pr-1 text-[13px] text-ink-soft transition-colors hover:bg-sunken/80 hover:text-ink"
           style={{ paddingLeft: depth * 14 + 4 }}
         >
           {entry.is_dir ? (
@@ -231,7 +231,7 @@ export function FileBrowser({ root }: { root: string }) {
                   download={entry.name}
                   title={t('downloadFile', { name: entry.name })}
                   aria-label={t('downloadFile', { name: entry.name })}
-                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ink-soft transition-colors hover:bg-rule/70 hover:text-ink"
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-ink-soft transition-colors hover:bg-rule/70 hover:text-ink"
                 >
                   <Download size={13} />
                 </a>
@@ -249,7 +249,7 @@ export function FileBrowser({ root }: { root: string }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-rule/70 px-2">
+      <div className="flex h-11 shrink-0 items-center gap-1 border-b border-rule/60 px-2">
         <Button
           size="iconSm" variant="quiet" className="hover:bg-rule/70"
           aria-label={t('parentDirectory')} title={t('parentDirectory')}

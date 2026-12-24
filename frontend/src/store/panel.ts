@@ -72,8 +72,9 @@ export const usePanel = create<PanelState>((set, get) => ({
     set({ browserUrl: value })
   },
   openBrowser(value) {
+    storage.set(keys.open, 'true')
     storage.set(keys.browserUrl, value)
-    set((state) => ({ browserUrl: value, browserSeq: state.browserSeq + 1, tab: 'browser' }))
+    set((state) => ({ open: true, browserUrl: value, browserSeq: state.browserSeq + 1, tab: 'browser' }))
   },
   runInTerminal(command) {
     storage.set(keys.open, 'true')

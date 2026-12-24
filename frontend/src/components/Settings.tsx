@@ -1,6 +1,6 @@
 import { LOCALE_OPTIONS } from '@/i18n/core'
 import { useI18n } from '@/i18n'
-import { ArrowLeft, Download, LogOut, RefreshCw } from 'lucide-react'
+import { ArrowLeft, CircleHelp, Download, LogOut, RefreshCw } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { api } from '@/lib/api'
@@ -12,6 +12,7 @@ import { SystemMonitor } from './SystemMonitor'
 import { PanelToggle } from './PanelToggle'
 import { Button } from './ui/button'
 import { Input, Picker, Textarea } from './ui/field'
+import { Tooltip } from './ui/tooltip'
 import { cn } from '@/lib/utils'
 import { useAction } from '@/lib/useAction'
 
@@ -78,19 +79,13 @@ function SettingsPage({ settings, sidebarOpen }: { settings: WorkspaceSettings; 
     })
   }
 
-  function clearModel() {
-    setDraft((d) => ({ ...d, model: { base_url: '', api_key: '', model: '' } }))
-    setModels(null)
-    setModelProblem(null)
-  }
-
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-surface">
-      <header className={cn('flex h-16 shrink-0 items-center gap-3 px-5 md:px-7', !sidebarOpen && 'md:pl-16')}>
+      <header className={cn('flex h-14 shrink-0 items-center gap-3 px-5 md:px-7', !sidebarOpen && 'md:pl-16')}>
         <Link to={from} className="-ml-1 px-1 text-ink-faint hover:text-ink md:hidden" aria-label={t('backToThreads')}>
           <ArrowLeft size={19} />
         </Link>
-        <h1 className="text-[15px] font-medium">{t('settings')}</h1>
+        <h1 className="text-[16px] font-semibold tracking-tight">{t('settings')}</h1>
         <div className="flex-1" />
         {problem && <span className="min-w-0 truncate text-xs text-failed">{formatError(problem)}</span>}
         <Button variant="quiet" onClick={() => navigate(from)}>{t('cancel')}</Button>
@@ -99,8 +94,8 @@ function SettingsPage({ settings, sidebarOpen }: { settings: WorkspaceSettings; 
         <PanelToggle />
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-24 md:px-7">
-        <div className="mx-auto w-full max-w-3xl divide-y divide-rule">
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-24 pt-2 md:px-7">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
           <Row title={t('language')}>
             <Picker
               variant="field"
@@ -112,7 +107,20 @@ function SettingsPage({ settings, sidebarOpen }: { settings: WorkspaceSettings; 
             />
           </Row>
 
-          <Row title={t('systemPrompt')}>
+          <Row
+            title={t('systemPrompt')}
+            help={
+              <HelpTip placement="bottom">
+                <span className="mb-1.5 block font-medium text-ink">{t('howItWorks')}</span>
+                <ul className="grid gap-1 text-ink-soft">
+                  <li>{t('systemPromptNoteShared')}</li>
+                  <li>{t('systemPromptNoteReplace')}</li>
+                  <li>{t('systemPromptNoteNew')}</li>
+                  <li>{t('systemPromptNoteScope')}</li>
+                </ul>
+              </HelpTip>
+            }
+          >
             <Textarea
               id="system-prompt"
               aria-label={t('systemPrompt')}
@@ -125,6 +133,7 @@ function SettingsPage({ settings, sidebarOpen }: { settings: WorkspaceSettings; 
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className="text-xs text-ink-soft">{t('systemPromptMode')}</span>
               <Picker
+                variant="chip"
                 title={t('systemPromptMode')}
                 value={draft.system_prompt.mode}
                 options={[
@@ -139,86 +148,97 @@ function SettingsPage({ settings, sidebarOpen }: { settings: WorkspaceSettings; 
                 {t('systemPromptSize', { count: size, limit: maxSystemPromptBytes })}
               </span>
             </div>
-
-            <div className="mt-4 rounded-[5px] border border-rule bg-paper px-3 py-2.5">
-              <div className="mb-1.5 text-xs text-ink-soft">{t('howItWorks')}</div>
-              <ul className="grid gap-1 text-xs leading-relaxed text-ink-soft">
-                <li>{t('systemPromptNoteShared')}</li>
-                <li>{t('systemPromptNoteReplace')}</li>
-                <li>{t('systemPromptNoteNew')}</li>
-                <li>{t('systemPromptNoteScope')}</li>
-              </ul>
-            </div>
           </Row>
 
           <Row title={t('modelConfig')}>
-            <div className="grid gap-3">
-              <label className="block">
-                <span className="mb-1.5 block text-xs text-ink-soft">{t('modelBaseURL')}</span>
-                <Input
-                  aria-label={t('modelBaseURL')}
-                  value={draft.model.base_url}
-                  placeholder="https://api.openai.com/v1"
-                  spellCheck={false}
-                  autoComplete="off"
-                  onChange={(e) => {
-                    const base_url = e.target.value
-                    setDraft((d) => ({ ...d, model: { ...d.model, base_url } }))
-                    setModels(null)
-                    setModelProblem(null)
-                  }}
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1.5 block text-xs text-ink-soft">{t('modelAPIKey')}</span>
-                <Input
-                  type="password"
-                  aria-label={t('modelAPIKey')}
-                  value={draft.model.api_key}
-                  placeholder={t('modelAPIKeyPlaceholder')}
-                  autoComplete="off"
-                  onChange={(e) => setDraft((d) => ({ ...d, model: { ...d.model, api_key: e.target.value } }))}
-                />
-              </label>
-              <div>
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <span className="text-xs text-ink-soft">{t('modelName')}</span>
-                  <Button
-                    size="sm"
-                    variant="quiet"
-                    disabled={!draft.model.base_url.trim() || fetchingModels}
-                    onClick={() => void fetchModels()}
-                  >
-                    <RefreshCw size={13} strokeWidth={1.6} className={cn(fetchingModels && 'animate-spin')} />
-                    {fetchingModels ? t('fetchingModels') : t('fetchModels')}
-                  </Button>
-                </div>
-                <Picker
-                  variant="field"
-                  title={t('modelName')}
-                  value={draft.model.model}
-                  options={modelOptions}
-                  onChange={(next) => setDraft((d) => ({ ...d, model: { ...d.model, model: next } }))}
-                />
-                {!draft.model.model && (
-                  <span className="mt-1.5 block text-xs text-ink-faint">{t('modelPickHint')}</span>
+            <div className="flex items-center justify-between gap-4">
+              <span className="flex items-center gap-1.5 text-[13px] font-medium text-ink">
+                {t('useCustomModel')}
+                <HelpTip>
+                  <span className="mb-1.5 block font-medium text-ink">{t('howItWorks')}</span>
+                  <p className="text-ink-soft">{t('modelConfigNote')}</p>
+                </HelpTip>
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={draft.model.enabled}
+                aria-label={t('useCustomModel')}
+                onClick={() => setDraft((d) => ({ ...d, model: { ...d.model, enabled: !d.model.enabled } }))}
+                className={cn(
+                  'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors',
+                  draft.model.enabled ? 'bg-running' : 'bg-rule',
                 )}
-                {modelProblem && <div className="mt-2 text-xs text-failed">{formatError(modelProblem)}</div>}
-                {models && !models.length && !modelProblem && (
-                  <div className="mt-2 text-xs text-ink-soft">{t('noModelsFound')}</div>
-                )}
-              </div>
+              >
+                <span
+                  aria-hidden
+                  className={cn(
+                    'inline-block size-[18px] rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.24)] transition-transform',
+                    draft.model.enabled ? 'translate-x-[23px]' : 'translate-x-[3px]',
+                  )}
+                />
+              </button>
+            </div>
 
-              <div className="rounded-[5px] border border-rule bg-paper px-3 py-2.5">
-                <div className="mb-1.5 flex items-center justify-between gap-3">
-                  <span className="text-xs text-ink-soft">{t('howItWorks')}</span>
-                  {(draft.model.base_url || draft.model.api_key || draft.model.model) && (
-                    <Button size="sm" variant="quiet" onClick={clearModel}>{t('useDefaultModel')}</Button>
+            {draft.model.enabled && (
+              <div className="mt-4 grid gap-3">
+                <label className="block">
+                  <span className="mb-1.5 block text-xs text-ink-soft">{t('modelBaseURL')}</span>
+                  <Input
+                    aria-label={t('modelBaseURL')}
+                    value={draft.model.base_url}
+                    placeholder="https://api.openai.com/v1"
+                    spellCheck={false}
+                    autoComplete="off"
+                    onChange={(e) => {
+                      const base_url = e.target.value
+                      setDraft((d) => ({ ...d, model: { ...d.model, base_url } }))
+                      setModels(null)
+                      setModelProblem(null)
+                    }}
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1.5 block text-xs text-ink-soft">{t('modelAPIKey')}</span>
+                  <Input
+                    type="password"
+                    aria-label={t('modelAPIKey')}
+                    value={draft.model.api_key}
+                    placeholder={t('modelAPIKeyPlaceholder')}
+                    autoComplete="off"
+                    onChange={(e) => setDraft((d) => ({ ...d, model: { ...d.model, api_key: e.target.value } }))}
+                  />
+                </label>
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <span className="text-xs text-ink-soft">{t('modelName')}</span>
+                    <Button
+                      size="sm"
+                      variant="quiet"
+                      disabled={!draft.model.base_url.trim() || fetchingModels}
+                      onClick={() => void fetchModels()}
+                    >
+                      <RefreshCw size={13} strokeWidth={1.6} className={cn(fetchingModels && 'animate-spin')} />
+                      {fetchingModels ? t('fetchingModels') : t('fetchModels')}
+                    </Button>
+                  </div>
+                  <Picker
+                    variant="field"
+                    title={t('modelName')}
+                    value={draft.model.model}
+                    options={modelOptions}
+                    onChange={(next) => setDraft((d) => ({ ...d, model: { ...d.model, model: next } }))}
+                  />
+                  {!draft.model.model && (
+                    <span className="mt-1.5 block text-xs text-ink-faint">{t('modelPickHint')}</span>
+                  )}
+                  {modelProblem && <div className="mt-2 text-xs text-failed">{formatError(modelProblem)}</div>}
+                  {models && !models.length && !modelProblem && (
+                    <div className="mt-2 text-xs text-ink-soft">{t('noModelsFound')}</div>
                   )}
                 </div>
-                <p className="text-xs leading-relaxed text-ink-soft">{t('modelConfigNote')}</p>
               </div>
-            </div>
+            )}
           </Row>
 
           <Row title={t('agentsOnThisMachine')}>
@@ -228,19 +248,19 @@ function SettingsPage({ settings, sidebarOpen }: { settings: WorkspaceSettings; 
                 {t('refreshAgents')}
               </Button>
             </div>
-            <div className="grid gap-1.5">
+            <div className="grid gap-2">
               {agents.map((agent) => (
                 <div
                   key={agent.kind}
-                  className="flex items-center gap-2.5 rounded-[5px] border border-rule bg-paper px-2.5 py-2"
+                  className="flex items-center gap-3 rounded-2xl border border-rule/70 bg-paper px-3.5 py-3"
                 >
                   <span className={cn('flex min-w-0 flex-1 items-center gap-2.5', agent.runtime.unavailable_reason && 'opacity-55')}>
                     <AgentMark kind={agent.kind} label={agent.label} />
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[0.8125rem] font-medium">{agent.label}</span>
+                      <span className="block text-[13px] font-medium">{agent.label}</span>
                       <span className="block truncate text-xs text-ink-soft">{agent.runtime.unavailable_reason ?? t('ready')}</span>
                     </span>
-                    <span className="shrink-0 rounded-[4px] bg-sunken px-1.5 py-0.5 text-xs text-ink-soft">
+                    <span className="shrink-0 rounded-full bg-surface px-2.5 py-1 text-xs text-ink-soft">
                       {t(promptBehaviour(agent, draft.system_prompt.mode))}
                     </span>
                   </span>
@@ -273,12 +293,37 @@ function SettingsPage({ settings, sidebarOpen }: { settings: WorkspaceSettings; 
 
 /** One setting to a row: what it is on the left, what you set it with on the
  *  right. The two columns stack once the pane is too narrow to hold both. */
-function Row({ title, children }: { title: string; children: ReactNode }) {
+function Row({ title, help, children }: { title: string; help?: ReactNode; children: ReactNode }) {
   return (
-    <section className="grid gap-3 py-7 md:grid-cols-[12rem_1fr] md:gap-10">
-      <h2 className="text-[0.875rem] font-medium">{title}</h2>
+    <section className="grid gap-4 rounded-[22px] border border-rule/70 bg-surface p-6 md:grid-cols-[11rem_1fr] md:gap-8">
+      <div className="flex items-center gap-1 md:self-start">
+        <h2 className="text-[14px] font-semibold tracking-tight">{title}</h2>
+        {help}
+      </div>
       <div className="min-w-0">{children}</div>
     </section>
+  )
+}
+
+/** A small question mark whose explanation appears on hover. */
+function HelpTip({ children, placement = 'top' }: { children: ReactNode; placement?: 'top' | 'bottom' }) {
+  const { t } = useI18n()
+  return (
+    <span className="group relative inline-flex shrink-0 items-center">
+      <button
+        type="button"
+        aria-label={t('howItWorks')}
+        className="flex size-5 items-center justify-center rounded-full text-ink-faint transition-colors hover:text-ink focus-visible:text-ink"
+      >
+        <CircleHelp size={14} strokeWidth={1.7} />
+      </button>
+      <Tooltip
+        placement={placement}
+        className="w-72 max-w-[calc(100vw-3rem)] font-normal leading-relaxed tracking-normal"
+      >
+        {children}
+      </Tooltip>
+    </span>
   )
 }
 

@@ -3,12 +3,11 @@ import { useI18n } from '@/i18n'
 import { useMemo, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { NavLink, useLocation, useMatch, useNavigate } from 'react-router-dom'
-import { ChevronRight, Code2, FolderOpen, PanelLeftClose, Plus, Settings2, Trash2 } from 'lucide-react'
+import { ChevronRight, Folder, FolderOpen, PanelLeftClose, Plus, Settings2, SquarePen, Trash2, UserRound } from 'lucide-react'
 import { useWorkspace } from '@/store/workspace'
 import { isWorking, type ThreadSummary } from '@/lib/protocol'
 import { AgentMark } from './AgentMark'
 import { ConfirmDialog } from './ConfirmDialog'
-import { NewThread } from './NewThread'
 import { SidebarResizer } from './SidebarResizer'
 import { Button } from './ui/button'
 import { useSidebarWidth } from '@/lib/sidebarWidth'
@@ -19,7 +18,7 @@ export function Sidebar({ className, onCollapse }: { className?: string; onColla
   const { threads, nextCursor, loadMore } = useWorkspace()
   const navigate = useNavigate()
   const { pathname } = useLocation()
-  const [creating, setCreating] = useState<{ cwd?: string } | null>(null)
+  const onNew = useMatch('/new') !== null
   const onSettings = useMatch('/settings') !== null
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const { width, setWidth, commit } = useSidebarWidth()
@@ -46,33 +45,38 @@ export function Sidebar({ className, onCollapse }: { className?: string; onColla
   }
 
   return (
-    <aside style={{ '--sidebar-width': `${width}px` } as CSSProperties} className={cn('relative w-full shrink-0 flex-col border-r border-rule/70 bg-paper md:w-(--sidebar-width) md:max-w-[50vw]', className)}>
-      <header className="flex h-16 shrink-0 items-center gap-2.5 px-5">
-        <Code2 size={21} strokeWidth={1.6} />
-        <span className="flex-1 text-[15px] font-semibold tracking-tight">agent-web</span>
-        <Button size="icon" variant="quiet" className="hidden md:inline-flex" onClick={onCollapse} aria-label={t('collapseSidebar')} title={t('collapseSidebar')}>
-          <PanelLeftClose size={18} strokeWidth={1.5} />
+    <aside style={{ '--sidebar-width': `${width}px` } as CSSProperties} className={cn('relative w-full shrink-0 flex-col border-r border-rule/60 bg-paper md:w-(--sidebar-width) md:max-w-[50vw]', className)}>
+      <header className="flex h-14 shrink-0 items-center gap-2 px-4 pt-0.5">
+        <span className="flex-1 truncate text-[17px] font-semibold tracking-tight text-ink">agent-web</span>
+        <Button size="icon" variant="quiet" className="h-8 w-8 text-ink-faint" onClick={onCollapse} aria-label={t('collapseSidebar')} title={t('collapseSidebar')}>
+          <PanelLeftClose size={17} strokeWidth={1.7} />
         </Button>
       </header>
 
-      <button onClick={() => setCreating({})} className="mx-3 mb-6 flex items-center gap-3 rounded-lg px-3 py-2 text-left text-[14px] text-ink-soft transition-colors hover:bg-sunken hover:text-ink">
-        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-sunken"><Plus size={17} /></span>{t('newThread')}</button>
+      <div className="px-2 pb-2">
+        <button onClick={() => navigate('/new')} className={cn('flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[14px] font-medium text-ink transition-colors hover:bg-sunken', onNew && 'bg-sunken')}>
+          <SquarePen size={17} strokeWidth={1.8} className="shrink-0 text-ink-soft" />
+          {t('newThread')}
+        </button>
+      </div>
 
-      <nav aria-label={t('threads')} className="min-h-0 flex-1 overflow-y-auto px-3 pb-5">
+      <nav aria-label={t('threads')} className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         {waiting.length > 0 && (
-          <section className="mb-5 rounded-xl bg-waiting/[0.06] p-1">
-            <div className="px-2 py-2 text-xs font-medium text-waiting">{t('waitingForYou', { count: waiting.length })}</div>
+          <section className="mb-3 rounded-2xl bg-waiting/[0.08] p-1">
+            <div className="px-2 py-1.5 text-xs font-medium text-waiting">{t('waitingForYou', { count: waiting.length })}</div>
             {waiting.map((thread) => <ThreadRow key={thread.thread_id} thread={thread} open={thread.thread_id === openThread} />)}
           </section>
         )}
+        {!!threads.length && <div className="px-3 pb-1 pt-2 text-xs font-medium text-ink-faint">{t('threads')}</div>}
         {projects.map(([cwd, group]) => (
-          <section key={cwd} className="mb-2">
-            <div className="mb-1 flex items-center gap-1 px-2">
-              <button onClick={() => toggle(cwd)} aria-expanded={!collapsed.has(cwd)} className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left text-[12px] text-ink-faint hover:text-ink" title={cwd}>
+          <section key={cwd} className="mb-1.5">
+            <div className="group/project mb-0.5 flex items-center gap-0.5">
+              <button onClick={() => toggle(cwd)} aria-expanded={!collapsed.has(cwd)} className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] font-medium text-ink transition-colors hover:bg-sunken/70" title={cwd}>
+                <Folder size={15} strokeWidth={1.7} className="shrink-0 text-ink-faint" />
                 <span className="truncate">{shortenPath(cwd, labelChars)}</span>
-                <ChevronRight size={13} className={cn('shrink-0 transition-transform', !collapsed.has(cwd) && 'rotate-90')} />
+                <ChevronRight size={13} className={cn('shrink-0 text-ink-faint transition-transform', !collapsed.has(cwd) && 'rotate-90')} />
               </button>
-              <Button size="icon" variant="quiet" className="h-6 w-6" onClick={() => setCreating({ cwd })} aria-label={t('newInProject', { project: baseName(cwd) })} title={t('newInThisProject')}><Plus size={15} /></Button>
+              <Button size="icon" variant="quiet" className="h-7 w-7 opacity-0 group-hover/project:opacity-100 focus-visible:opacity-100" onClick={() => navigate(`/new?cwd=${encodeURIComponent(cwd)}`)} aria-label={t('newInProject', { project: baseName(cwd) })} title={t('newInThisProject')}><Plus size={14} /></Button>
             </div>
             {!collapsed.has(cwd) && group.map((thread) => <ThreadRow key={thread.thread_id} thread={thread} open={thread.thread_id === openThread} />)}
           </section>
@@ -87,19 +91,18 @@ export function Sidebar({ className, onCollapse }: { className?: string; onColla
         {nextCursor && <Button variant="quiet" size="sm" className="ml-6 mt-1" onClick={() => void loadMore()}>{t('showMore')}</Button>}
       </nav>
 
-      <button
-        onClick={() => !onSettings && navigate('/settings', { state: { from: pathname } })}
-        title={t('settings')}
-        className={cn('flex shrink-0 items-center gap-3 border-t border-rule/70 px-5 py-4 text-left transition-colors hover:bg-sunken/60', onSettings && 'bg-sunken/60')}
-      >
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-sunken"><Code2 size={16} strokeWidth={1.5} /></span>
-        <div className="min-w-0 flex-1">
-          <p className="text-[13px] text-ink-soft">{t('localWorkspace')}</p>
-        </div>
-        <Settings2 size={16} strokeWidth={1.5} className="shrink-0 text-ink-faint" aria-label={t('settings')} />
-      </button>
+      <div className="border-t border-rule/60 px-2 py-2">
+        <button
+          onClick={() => !onSettings && navigate('/settings', { state: { from: pathname } })}
+          title={t('settings')}
+          className={cn('flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-sunken/70', onSettings && 'bg-sunken')}
+        >
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-running/[0.09] text-running"><UserRound size={16} strokeWidth={1.8} /></span>
+          <p className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-ink">{t('localWorkspace')}</p>
+          <Settings2 size={16} strokeWidth={1.6} className="shrink-0 text-ink-faint" aria-label={t('settings')} />
+        </button>
+      </div>
       <SidebarResizer className="hidden md:block" width={width} onResize={setWidth} onCommit={commit} />
-      {creating && <NewThread initialCwd={creating.cwd} onClose={() => setCreating(null)} />}
     </aside>
   )
 }
@@ -125,7 +128,7 @@ function ThreadRow({ thread, open }: { thread: ThreadSummary; open: boolean }) {
 
   return (
     <div className="group relative mb-0.5">
-      <NavLink to={`/t/${encodeURIComponent(thread.thread_id)}`} title={`${thread.title ?? t('untitled')} · ${relativeTime(locale, Date.parse(thread.updated_at))}`} className={({ isActive }) => cn('flex min-w-0 items-center gap-3 rounded-lg py-2 pl-3 pr-9 text-ink-soft transition-colors hover:bg-sunken/70 hover:text-ink', isActive && 'bg-sunken text-ink')}>
+      <NavLink to={`/t/${encodeURIComponent(thread.thread_id)}`} title={`${thread.title ?? t('untitled')} · ${relativeTime(locale, Date.parse(thread.updated_at))}`} className={({ isActive }) => cn('flex min-w-0 items-center gap-2.5 rounded-xl py-2 pl-3 pr-9 text-ink-soft transition-colors hover:bg-sunken/70 hover:text-ink', isActive && 'bg-sunken font-medium text-ink')}>
         <AgentMark kind={thread.agent_kind} className="h-4 w-4" />
         <span className="min-w-0 flex-1 truncate text-[13px]">{thread.title ?? t('untitled')}</span>
       </NavLink>

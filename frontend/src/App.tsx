@@ -3,8 +3,9 @@ import { localeTag, type DisplayError } from '@/i18n/core'
 import { useI18n } from '@/i18n'
 import { ArrowUpRight, Code2, PanelLeftOpen, Plus } from 'lucide-react'
 import { NewThread } from '@/components/NewThread'
+import { AgentMark } from '@/components/AgentMark'
 import { useEffect, useState } from 'react'
-import { BrowserRouter, Navigate, Route, Routes, useMatch } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useMatch, useNavigate } from 'react-router-dom'
 import { useWorkspace } from '@/store/workspace'
 import { Sidebar } from '@/components/Sidebar'
 import { ThreadView } from '@/components/ThreadView'
@@ -36,15 +37,18 @@ export default function App() {
 function Unreachable({ message, onRetry }: { message: DisplayError; onRetry: () => Promise<void> }) {
   const { t, formatError } = useI18n()
   return (
-    <div className="relative flex h-full items-center justify-center px-6">
+    <div className="relative flex h-full items-center justify-center bg-surface px-6">
       <LanguageSwitcher className="absolute right-4 top-4" />
       <div className="max-w-sm text-center">
-        <h1 className="text-[0.9375rem] font-semibold tracking-tight">agent-web</h1>
-        <p className="mt-1.5 text-[0.875rem] leading-relaxed text-ink-soft">
+        <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-full bg-running/[0.09] ring-8 ring-running/[0.04]">
+          <Code2 size={24} strokeWidth={1.7} className="text-running" />
+        </div>
+        <h1 className="text-[18px] font-semibold tracking-tight">agent-web</h1>
+        <p className="mt-2 text-[14px] leading-relaxed text-ink-soft">
           {t('serverDown', { command: 'go run ./cmd/agentweb', directory: 'backend/' })}
         </p>
-        <p className="mt-1 font-mono text-[0.6875rem] text-ink-faint">{formatError(message)}</p>
-        <RetryButton className="mt-3" action={onRetry} />
+        <p className="mt-1.5 font-mono text-[11px] text-ink-faint">{formatError(message)}</p>
+        <RetryButton className="mt-4" action={onRetry} />
       </div>
     </div>
   )
@@ -69,14 +73,17 @@ function Workspace() {
 function Panes() {
   const { t } = useI18n()
   const { threads, config } = useWorkspace()
+  const location = useLocation()
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const threadID = useMatch('/t/:id')?.params.id
   const onThread = threadID !== undefined
   const onSettings = useMatch('/settings') !== null
-  const onPage = onThread || onSettings
+  const onNew = useMatch('/new') !== null
+  const onPage = onThread || onSettings || onNew
+  const newCwd = onNew ? new URLSearchParams(location.search).get('cwd') : null
   // The file browser, terminal and browser follow the open thread's directory;
   // outside a thread they fall back to the workspace root.
-  const panelRoot = threads.find((thread) => thread.thread_id === threadID)?.cwd ?? config?.root_dir ?? null
+  const panelRoot = threads.find((thread) => thread.thread_id === threadID)?.cwd ?? newCwd ?? config?.root_dir ?? null
   return (
     <div className="flex h-full bg-surface">
       <Sidebar onCollapse={() => setSidebarOpen(false)} className={onPage ? (sidebarOpen ? 'hidden md:flex' : 'hidden') : (sidebarOpen ? 'flex' : 'flex md:hidden')} />
@@ -84,6 +91,7 @@ function Panes() {
       <div className="flex min-w-0 flex-1">
         <Routes>
           <Route path="/" element={<Start />} />
+          <Route path="/new" element={<NewThread />} />
           <Route path="/t/:id" element={<ThreadView sidebarOpen={sidebarOpen} />} />
           <Route path="/settings" element={<Settings sidebarOpen={sidebarOpen} />} />
           <Route path="*" element={<Navigate to="/" replace />} />
@@ -116,14 +124,14 @@ function RetryButton({ action, className }: { action: () => Promise<void>; class
 
 function Start() {
   const { t, formatError } = useI18n()
-  const [creating, setCreating] = useState(false)
+  const navigate = useNavigate()
   const { agents, error, load } = useWorkspace()
   const ready = agents.filter((a) => !a.runtime.unavailable_reason)
 
   if (error) {
     return (
       <main className="hidden flex-1 flex-col items-center justify-center gap-3 px-6 text-center md:flex">
-        <p className="max-w-sm text-[0.875rem] text-ink-soft">{formatError(error)}</p>
+        <p className="max-w-sm text-[14px] text-ink-soft">{formatError(error)}</p>
         <RetryButton action={load} />
       </main>
     )
@@ -131,21 +139,26 @@ function Start() {
 
   return (
     <main className="relative hidden flex-1 flex-col items-center justify-center px-8 md:flex">
-      <div className="w-full max-w-lg pb-16">
-        <Code2 size={36} strokeWidth={1.3} className="mb-6 text-ink-soft" />
-        <p className="mb-3 text-xs font-medium tracking-[0.15em] text-ink-faint uppercase">{t('workspaceEyebrow')}</p>
-        <h1 className="text-[32px] font-medium tracking-[-0.035em]">{t('startTitle')}</h1>
-        <p className="mt-4 max-w-md text-[15px] leading-7 text-ink-soft">
-          {ready.length > 0
-            ? t('startHint')
-            : t('noAgentHint')}
-        </p>
-        <Button className="mt-7 h-11 rounded-xl px-4" onClick={() => setCreating(true)}><Plus size={17} />{t('newThread')}<ArrowUpRight size={15} className="ml-5 text-ink-faint" /></Button>
-        <div className="mt-10 flex flex-wrap gap-4 text-xs text-ink-faint">{ready.map((a) => <span key={a.kind} className="flex items-center gap-1.5"><span className="h-1 w-1 rounded-full bg-ink-faint" />{a.label}</span>)}</div>
+      <div className="flex w-full max-w-xl flex-col items-center pb-14 text-center">
+        <div className="mb-6 flex h-[72px] w-[72px] items-center justify-center rounded-full bg-running/[0.09] ring-8 ring-running/[0.04]">
+          <Code2 size={30} strokeWidth={1.7} className="text-running" />
+        </div>
+        <p className="mb-2.5 text-xs font-medium tracking-[0.12em] text-ink-faint uppercase">{t('workspaceEyebrow')}</p>
+        <h1 className="text-[30px] font-semibold leading-tight tracking-[-0.02em] text-ink md:text-[32px]">{t('startTitle')}</h1>
+        {!ready.length && (
+          <p className="mt-3 max-w-lg text-[14.5px] leading-7 text-ink-soft">{t('noAgentHint')}</p>
+        )}
+        <Button className="mt-7 h-11 px-6 text-[14px]" onClick={() => navigate('/new')}><Plus size={17} />{t('newThread')}<ArrowUpRight size={15} className="ml-3 opacity-60" /></Button>
+        <div className="mt-8 flex flex-wrap justify-center gap-2">
+          {ready.map((a) => (
+            <span key={a.kind} className="flex items-center gap-2 rounded-full border border-rule/80 bg-paper px-3 py-1.5 text-xs text-ink-soft">
+              <AgentMark kind={a.kind} label={a.label} className="h-4 w-4" />
+              {a.label}
+            </span>
+          ))}
+        </div>
       </div>
-      <p className="absolute bottom-6 text-xs text-ink-faint">{t('workspaceTagline')}</p>
       <div className="absolute right-5 top-5 flex items-center gap-2"><SystemMonitor /><PanelToggle /></div>
-      {creating && <NewThread onClose={() => setCreating(false)} />}
     </main>
   )
 }

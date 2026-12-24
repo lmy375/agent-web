@@ -153,6 +153,7 @@ export interface EventMeta {
 }
 
 export interface ModelConfig {
+  enabled: boolean
   base_url: string
   api_key: string
   model: string

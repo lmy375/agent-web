@@ -19,15 +19,15 @@ export function ConfirmDialog({ title, message, confirmLabel, onConfirm, onClose
   useEscape(onClose)
 
   return (
-    <div className="fixed inset-0 z-30 flex items-start justify-center bg-ink/25 p-6 pt-[16vh]" onClick={onClose}>
+    <div className="fixed inset-0 z-30 flex items-start justify-center bg-ink/20 p-6 pt-[16vh] backdrop-blur-[2px]" onClick={onClose}>
       <div
         role="dialog" aria-modal="true" aria-labelledby={titleID}
-        className="w-full max-w-sm rounded-2xl border border-rule bg-paper p-5 shadow-lg"
+        className="w-full max-w-sm rounded-[22px] border border-rule bg-surface p-6 shadow-[0_24px_70px_-20px_rgba(0,0,0,0.3)]"
         onClick={(event) => event.stopPropagation()}
       >
-        <h2 id={titleID} className="text-[0.9375rem] font-medium">{title}</h2>
-        <p className="mt-2 text-[0.8125rem] leading-relaxed text-ink-soft">{message}</p>
-        <div className="mt-5 flex justify-end gap-2">
+        <h2 id={titleID} className="text-[16px] font-semibold tracking-tight">{title}</h2>
+        <p className="mt-2 text-[13px] leading-relaxed text-ink-soft">{message}</p>
+        <div className="mt-6 flex justify-end gap-2">
           <Button variant="quiet" onClick={onClose}>{t('cancel')}</Button>
           <Button autoFocus variant="danger" onClick={() => { onClose(); onConfirm() }}>{confirmLabel}</Button>
         </div>

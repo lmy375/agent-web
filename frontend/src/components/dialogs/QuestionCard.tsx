@@ -53,8 +53,8 @@ export function QuestionCard({
       <div className="space-y-4">
         {payload.questions.map((question) => (
           <div key={question.id}>
-            <div className="mb-1.5 text-[0.875rem] leading-snug text-ink">{question.prompt}</div>
-            <div className="grid gap-1.5 sm:grid-cols-2">
+            <div className="mb-1.5 text-[14px] leading-snug text-ink">{question.prompt}</div>
+            <div className="grid gap-2 sm:grid-cols-2">
               {question.options.map((option) => {
                 const on = (picked[question.id] ?? []).includes(option.label)
                 return (
@@ -62,8 +62,8 @@ export function QuestionCard({
                     key={option.label}
                     onClick={() => toggle(question.id, option.label, question.multi_select)}
                     className={
-                      'rounded-[5px] border px-2.5 py-1.5 text-left text-[0.8125rem] ' +
-                      (on ? 'border-ink bg-surface' : 'border-rule bg-surface/60 hover:border-ink-faint')
+                      'rounded-2xl border px-3 py-2 text-left text-[13px] transition-[border-color,background-color,box-shadow] ' +
+                      (on ? 'border-running/45 bg-running/[0.04] ring-2 ring-running/10' : 'border-rule/80 bg-paper/60 hover:border-rule hover:bg-paper')
                     }
                   >
                     <div className="font-medium">{option.label}</div>
@@ -75,7 +75,7 @@ export function QuestionCard({
             <Textarea
               rows={1}
               aria-label={question.prompt}
-              className="mt-1.5"
+              className="mt-2"
               placeholder={t('ownAnswer')}
               value={written[question.id] ?? ''}
               onChange={(e) => setWritten((w) => ({ ...w, [question.id]: e.target.value }))}

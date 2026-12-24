@@ -1,10 +1,10 @@
 import type { DisplayError } from '@/i18n/core'
 import { useI18n } from '@/i18n'
-import { FolderOpen } from 'lucide-react'
+import { ChevronDown, FolderOpen } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '@/lib/api'
 import type { DirListing } from '@/lib/protocol'
-import { homeRelative } from '@/lib/utils'
+import { cn, homeRelative } from '@/lib/utils'
 import { Button } from './ui/button'
 import { Input } from './ui/field'
 
@@ -66,34 +66,37 @@ export function DirectoryPicker({
   }, [browsing])
 
   return (
-    <div ref={root} className="relative">
-      <div className="flex gap-1.5">
-        <Input
-          aria-label={t('workingDirectory')}
-          value={typed}
-          spellCheck={false}
-          onChange={(e) => setTyped(e.target.value)}
-          onBlur={() => typed !== value && onChange(typed)}
-          onKeyDown={(e) => e.key === 'Enter' && onChange(typed)}
-          className="font-mono text-xs"
-        />
-        <Button
-          size="icon"
-          aria-label={t('browseDirectories')}
-          title={t('browseDirectories')}
-          aria-expanded={browsing}
-          onClick={() => setBrowsing((open) => !open)}
-        >
-          <FolderOpen size={15} strokeWidth={1.5} />
-        </Button>
-      </div>
-      <div className="mt-1.5 truncate font-mono text-[0.6875rem] text-ink-faint" title={value}>{homeRelative(value, home)}</div>
-      {problem && <div className="mt-1.5 text-xs text-failed">{formatError(problem)}</div>}
+    <div ref={root} className="relative inline-flex min-w-0 max-w-full">
+      <button
+        type="button"
+        aria-label={t('workingDirectory')}
+        title={value}
+        aria-expanded={browsing}
+        onClick={() => setBrowsing((open) => !open)}
+        className="flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-running/[0.08] px-2.5 py-1.5 text-xs text-running transition-colors hover:bg-running/[0.13]"
+      >
+        <FolderOpen size={13} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+        <span className="min-w-0 truncate font-mono">{homeRelative(value, home) || '—'}</span>
+        <ChevronDown size={13} strokeWidth={1.8} className={cn('shrink-0 transition-transform', browsing && 'rotate-180')} aria-hidden="true" />
+      </button>
 
       {browsing && (
-        <div className="absolute left-0 right-0 top-9 z-10 rounded-[6px] border border-rule bg-surface shadow-lg">
-          {/* Short viewports matter here: the dialog already starts 12vh down. */}
-          <div className="max-h-[min(14rem,35vh)] overflow-y-auto py-1">
+        <div className="absolute bottom-full left-0 z-20 mb-2 w-[min(24rem,calc(100vw-2rem))] rounded-2xl border border-rule bg-surface p-2 shadow-[0_16px_48px_-16px_rgba(0,0,0,0.26)]">
+          <Input
+            autoFocus
+            aria-label={t('workingDirectory')}
+            value={typed}
+            spellCheck={false}
+            onChange={(e) => setTyped(e.target.value)}
+            onBlur={() => typed !== value && onChange(typed)}
+            onKeyDown={(e) => e.key === 'Enter' && onChange(typed)}
+            className="h-8 font-mono text-xs"
+          />
+          <div className="mt-1.5 truncate px-1 font-mono text-[11px] text-ink-faint" title={value}>
+            {homeRelative(value, home)}
+          </div>
+          {problem && <div className="mt-1 px-1 text-xs text-failed">{formatError(problem)}</div>}
+          <div className="mt-2 max-h-[min(14rem,35vh)] overflow-y-auto border-t border-rule/70 pt-1">
             {listing && listing.parent !== listing.path && (
               <Row label=".." onClick={() => onChange(listing.parent)} />
             )}
@@ -102,10 +105,7 @@ export function DirectoryPicker({
               <div className="px-3 py-2 text-xs text-ink-faint">{t('noSubdirectories')}</div>
             )}
           </div>
-          <div className="flex items-center gap-2 border-t border-rule px-2 py-1.5">
-            <span className="min-w-0 flex-1 truncate font-mono text-[0.6875rem] text-ink-faint" title={value}>
-              {homeRelative(value, home)}
-            </span>
+          <div className="mt-1 flex justify-end border-t border-rule/70 px-1 pt-2">
             <Button size="sm" variant="solid" onClick={() => setBrowsing(false)}>{t('useThisDirectory')}</Button>
           </div>
         </div>
@@ -116,7 +116,7 @@ export function DirectoryPicker({
 
 function Row({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <button onClick={onClick} className="block w-full truncate px-3 py-1 text-left font-mono text-xs hover:bg-sunken">
+    <button onClick={onClick} className="block w-full truncate rounded-lg px-2.5 py-1.5 text-left font-mono text-xs transition-colors hover:bg-sunken">
       {label}
     </button>
   )

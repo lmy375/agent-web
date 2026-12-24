@@ -62,27 +62,27 @@ export function TerminalView({ root, active }: { root: string; active: boolean }
       cursorBlink: true,
       scrollback: 5000,
       theme: {
-        background: '#faf9f7',
-        foreground: '#262624',
-        cursor: '#262624',
-        cursorAccent: '#faf9f7',
-        selectionBackground: '#26262426',
-        black: '#262624',
-        red: '#bd433b',
-        green: '#2f7d4f',
-        yellow: '#a66b12',
-        blue: '#287ac0',
-        magenta: '#8e5aa8',
+        background: '#f7f7f8',
+        foreground: '#161618',
+        cursor: '#2f6bff',
+        cursorAccent: '#f7f7f8',
+        selectionBackground: '#2f6bff2e',
+        black: '#161618',
+        red: '#e5484d',
+        green: '#21875a',
+        yellow: '#c47b12',
+        blue: '#2f6bff',
+        magenta: '#8a56c4',
         cyan: '#0e8f7e',
-        white: '#6b6a66',
-        brightBlack: '#96948e',
-        brightRed: '#d05a52',
-        brightGreen: '#3f9a66',
-        brightYellow: '#c7882a',
-        brightBlue: '#4b97d4',
-        brightMagenta: '#a678bf',
+        white: '#5b5f66',
+        brightBlack: '#979ba3',
+        brightRed: '#f0666b',
+        brightGreen: '#2fa36e',
+        brightYellow: '#d9962e',
+        brightBlue: '#5b8cff',
+        brightMagenta: '#a678d4',
         brightCyan: '#2aa898',
-        brightWhite: '#262624',
+        brightWhite: '#161618',
       },
     })
     const fit = new FitAddon()
@@ -212,7 +212,7 @@ export function TerminalView({ root, active }: { root: string; active: boolean }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-rule/70 px-2.5">
+      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-rule/60 px-3">
         <span
           className={cn(
             'h-1.5 w-1.5 shrink-0 rounded-full',

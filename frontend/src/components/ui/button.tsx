@@ -3,23 +3,24 @@ import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from '@/lib/utils'
 
 /**
- * Buttons are ink on paper. The signal hues are reserved for state, so an
- * action never competes with "this thread needs you".
+ * Pill controls on a white workspace. Solid ink is the one primary action;
+ * quiet and outline controls stay light until hovered, and colour is reserved
+ * for state.
  */
 const button = cva(
-  'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium ' +
-    'transition-[background-color,border-color,color] disabled:pointer-events-none disabled:opacity-40',
+  'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full font-medium ' +
+    'transition-[background-color,border-color,color,box-shadow] disabled:pointer-events-none disabled:opacity-40',
   {
     variants: {
       variant: {
-        solid: 'bg-ink text-paper hover:bg-ink/85',
-        outline: 'border border-rule bg-surface hover:bg-sunken',
+        solid: 'bg-ink text-white shadow-[0_1px_2px_rgba(0,0,0,0.14)] hover:bg-ink/85',
+        outline: 'border border-rule bg-surface text-ink hover:bg-paper',
         quiet: 'text-ink-soft hover:bg-sunken hover:text-ink',
-        danger: 'border border-failed/40 text-failed hover:bg-failed/10',
+        danger: 'border border-failed/30 bg-surface text-failed hover:bg-failed/10',
       },
       size: {
-        md: 'h-9 px-3 text-[0.8125rem]',
-        sm: 'h-7 px-2 text-xs',
+        md: 'h-9 px-4 text-[13px]',
+        sm: 'h-7 px-3 text-xs',
         icon: 'h-8 w-8',
         iconSm: 'h-6 w-6',
       },

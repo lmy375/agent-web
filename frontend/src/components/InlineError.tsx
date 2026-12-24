@@ -6,7 +6,7 @@ import { X } from 'lucide-react'
 export function InlineError({ error, onDismiss }: { error: DisplayError; onDismiss: () => void }) {
   const { t, formatError } = useI18n()
   return (
-    <div className="mx-3 mt-2 flex items-start gap-2 rounded-md border border-failed/30 bg-failed/[0.06] px-2.5 py-1.5 text-xs text-failed">
+    <div className="mx-3 mt-2 flex items-start gap-2 rounded-xl border border-failed/25 bg-failed/[0.05] px-3 py-2 text-xs text-failed">
       <span className="min-w-0 flex-1 break-words">{formatError(error)}</span>
       <button type="button" onClick={onDismiss} aria-label={t('dismiss')} className="shrink-0 opacity-70 hover:opacity-100">
         <X size={13} />

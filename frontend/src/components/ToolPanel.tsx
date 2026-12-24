@@ -25,10 +25,10 @@ export function ToolPanel({ root }: { root: string | null }) {
   return (
     <aside
       style={{ '--panel-width': `${width}px` } as CSSProperties}
-      className="fixed inset-y-0 right-0 z-20 flex w-full max-w-[28rem] shrink-0 flex-col border-l border-rule/70 bg-paper shadow-xl xl:relative xl:inset-auto xl:z-auto xl:w-(--panel-width) xl:max-w-[45vw] xl:shadow-none"
+      className="fixed inset-y-0 right-0 z-20 flex w-full max-w-[28rem] shrink-0 flex-col border-l border-rule/60 bg-paper shadow-xl xl:relative xl:inset-auto xl:z-auto xl:w-(--panel-width) xl:max-w-[45vw] xl:shadow-none"
     >
-      <header className="flex h-16 shrink-0 items-center gap-1 border-b border-rule/70 px-2">
-        <div role="tablist" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-rule/60 px-3">
+        <div role="tablist" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto rounded-full bg-sunken/70 p-1">
           {tabs.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
@@ -37,17 +37,17 @@ export function ToolPanel({ root }: { root: string | null }) {
               aria-selected={tab === id}
               onClick={() => setTab(id)}
               className={cn(
-                'flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[13px] transition-colors',
-                tab === id ? 'bg-sunken text-ink' : 'text-ink-soft hover:bg-sunken/60 hover:text-ink',
+                'flex h-7 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs transition-colors',
+                tab === id ? 'bg-surface text-ink shadow-[0_1px_2px_rgba(0,0,0,0.08)]' : 'text-ink-soft hover:text-ink',
               )}
             >
-              <Icon size={15} strokeWidth={1.6} />
+              <Icon size={14} strokeWidth={1.7} />
               {label}
             </button>
           ))}
         </div>
-        <Button size="icon" variant="quiet" onClick={() => setOpen(false)} aria-label={t('closePanel')} title={t('closePanel')}>
-          <PanelRightClose size={18} strokeWidth={1.5} />
+        <Button size="icon" variant="quiet" className="h-8 w-8" onClick={() => setOpen(false)} aria-label={t('closePanel')} title={t('closePanel')}>
+          <PanelRightClose size={17} strokeWidth={1.6} />
         </Button>
       </header>
       <div className="relative min-h-0 flex-1">

@@ -46,14 +46,14 @@ export function BackgroundTasks({
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((value) => !value)}
-        className="group flex w-full min-w-0 items-center gap-2 rounded-lg px-1 py-2 text-left text-[13px] text-ink-soft hover:bg-paper hover:text-ink"
+        className="group flex w-full min-w-0 items-center gap-2 rounded-xl px-2 py-2 text-left text-[13px] text-ink-soft transition-colors hover:bg-paper hover:text-ink"
       >
         <span className="breathe ml-0.5 block h-1.5 w-1.5 shrink-0 rounded-full bg-running" aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate">{t('backgroundTasks', { count: tasks.length })}</span>
         <ChevronRight size={13} className={cn('shrink-0 text-ink-faint transition-transform', open && 'rotate-90')} aria-hidden="true" />
       </button>
 
-      <ul id={panelId} hidden={!open} className="ml-2 min-w-0 border-l border-rule py-1 pl-3 md:ml-3 md:pl-4">
+      <ul id={panelId} hidden={!open} className="ml-2 min-w-0 border-l border-rule/70 py-1 pl-3 md:ml-3 md:pl-4">
         {tasks.map((task) => {
           const Icon = icons[task.task_type] ?? Network
           return (

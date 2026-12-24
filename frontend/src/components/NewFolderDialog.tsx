@@ -29,13 +29,13 @@ export function NewFolderDialog({ dir, onClose, onCreated }: { dir: string; onCl
   }
 
   return (
-    <div className="fixed inset-0 z-30 flex items-start justify-center bg-ink/25 p-6 pt-[16vh]" onClick={onClose}>
+    <div className="fixed inset-0 z-30 flex items-start justify-center bg-ink/20 p-6 pt-[16vh] backdrop-blur-[2px]" onClick={onClose}>
       <div
         role="dialog" aria-modal="true" aria-label={t('newFolder')}
-        className="w-full max-w-sm rounded-2xl border border-rule bg-paper p-5 shadow-lg"
+        className="w-full max-w-sm rounded-[22px] border border-rule bg-surface p-6 shadow-[0_24px_70px_-20px_rgba(0,0,0,0.3)]"
         onClick={(event) => event.stopPropagation()}
       >
-        <h2 className="text-[0.9375rem] font-medium">{t('newFolder')}</h2>
+        <h2 className="text-[16px] font-semibold tracking-tight">{t('newFolder')}</h2>
         <p className="mt-1 truncate font-mono text-[11px] text-ink-faint" title={dir}>{dir}</p>
         <Input
           autoFocus
@@ -50,7 +50,7 @@ export function NewFolderDialog({ dir, onClose, onCreated }: { dir: string; onCl
           className="mt-3"
         />
         {problem && <p className="mt-2 break-words text-xs text-failed">{formatError(problem)}</p>}
-        <div className="mt-5 flex justify-end gap-2">
+        <div className="mt-6 flex justify-end gap-2">
           <Button variant="quiet" onClick={onClose}>{t('cancel')}</Button>
           <Button variant="solid" disabled={!valid || busy} onClick={() => void create()}>{t('create')}</Button>
         </div>

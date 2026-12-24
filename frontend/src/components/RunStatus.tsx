@@ -56,7 +56,7 @@ function RunStatusBody({ running, state, items, current, last }: {
   const cost = running ? null : last?.cost_usd
 
   return (
-    <div className="mt-6 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-rule pt-3 text-[0.6875rem] text-ink-faint">
+    <div className="mt-6 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-rule/70 pt-3 text-[11px] text-ink-faint">
       {running
         ? <LoaderCircle size={13} strokeWidth={1.7} className="shrink-0 animate-spin text-running" aria-hidden="true" />
         : <span className="ml-0.5 block h-1.5 w-1.5 shrink-0 rounded-full bg-rule" aria-hidden="true" />}
@@ -87,7 +87,7 @@ function Tokens({ usage, cost, elapsed }: { usage: Usage; cost: number | null; e
       <button
         type="button"
         aria-label={t('runStatus.turnUsage')}
-        className="flex items-center gap-1 rounded-md px-1 py-0.5 transition-colors hover:bg-sunken hover:text-ink-soft focus-visible:bg-sunken"
+        className="flex items-center gap-1 rounded-full px-2 py-1 transition-colors hover:bg-sunken hover:text-ink-soft focus-visible:bg-sunken"
       >
         {/* A narrow screen keeps the two counts that move; the cache pair waits
             under the hover, where the full accounting already is. */}
@@ -106,7 +106,7 @@ function Tokens({ usage, cost, elapsed }: { usage: Usage; cost: number | null; e
             <span className="font-mono text-ink">{elapsed}</span>
           </div>
         )}
-        <dl className={cn('grid grid-cols-[1fr_auto] gap-x-3 text-ink-faint', elapsed && 'mt-2 border-t border-rule pt-2')}>
+        <dl className={cn('grid grid-cols-[1fr_auto] gap-x-3 text-ink-faint', elapsed && 'mt-2 border-t border-rule/70 pt-2')}>
           {rows.map(([key, tokens]) => (
             <Fragment key={key}>
               <dt className="truncate">{t(key)}</dt>
@@ -115,7 +115,7 @@ function Tokens({ usage, cost, elapsed }: { usage: Usage; cost: number | null; e
           ))}
         </dl>
         {cost != null && (
-          <div className="mt-2 flex items-baseline justify-between gap-2 border-t border-rule pt-2">
+          <div className="mt-2 flex items-baseline justify-between gap-2 border-t border-rule/70 pt-2">
             <span className="text-ink-soft">{t('runStatus.cost')}</span>
             <span className="font-mono text-ink">${cost.toFixed(3)}</span>
           </div>

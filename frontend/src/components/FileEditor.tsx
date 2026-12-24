@@ -57,7 +57,7 @@ export function FileEditor({ path, onClose }: { path: string; onClose: () => voi
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-rule/70 px-2">
+      <div className="flex h-11 shrink-0 items-center gap-1 border-b border-rule/60 px-2">
         <Button size="iconSm" variant="quiet" className="hover:bg-rule/70" aria-label={t('backToFiles')} title={t('backToFiles')} onClick={requestClose}>
           <ArrowLeft size={15} />
         </Button>
