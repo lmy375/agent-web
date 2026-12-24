@@ -12,17 +12,18 @@ import { NewThread } from './NewThread'
 import { SidebarResizer } from './SidebarResizer'
 import { Button } from './ui/button'
 import { useSidebarWidth } from '@/lib/sidebarWidth'
-import { baseName, cn, homeRelative } from '@/lib/utils'
+import { baseName, cn, shortenPath } from '@/lib/utils'
 
 export function Sidebar({ className, onCollapse }: { className?: string; onCollapse: () => void }) {
   const { t } = useI18n()
-  const { threads, config, nextCursor, loadMore } = useWorkspace()
+  const { threads, nextCursor, loadMore } = useWorkspace()
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const [creating, setCreating] = useState<{ cwd?: string } | null>(null)
   const onSettings = useMatch('/settings') !== null
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const { width, setWidth, commit } = useSidebarWidth()
+  const labelChars = Math.max(12, Math.floor((width - 96) / 6.6))
   const openThread = useMatch('/t/:id')?.params.id ?? null
   const waiting = useMemo(() => threads.filter((t) => t.run_state === 'waiting_input'), [threads])
   const projects = useMemo(() => {
@@ -65,10 +66,10 @@ export function Sidebar({ className, onCollapse }: { className?: string; onColla
           </section>
         )}
         {projects.map(([cwd, group]) => (
-          <section key={cwd} className="mb-5">
+          <section key={cwd} className="mb-2">
             <div className="mb-1 flex items-center gap-1 px-2">
-              <button onClick={() => toggle(cwd)} aria-expanded={!collapsed.has(cwd)} className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left text-[12px] text-ink-faint hover:text-ink" title={homeRelative(cwd, config?.home_dir ?? null)}>
-                <span className="truncate">{baseName(cwd)}</span>
+              <button onClick={() => toggle(cwd)} aria-expanded={!collapsed.has(cwd)} className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left text-[12px] text-ink-faint hover:text-ink" title={cwd}>
+                <span className="truncate">{shortenPath(cwd, labelChars)}</span>
                 <ChevronRight size={13} className={cn('shrink-0 transition-transform', !collapsed.has(cwd) && 'rotate-90')} />
               </button>
               <Button size="icon" variant="quiet" className="h-6 w-6" onClick={() => setCreating({ cwd })} aria-label={t('newInProject', { project: baseName(cwd) })} title={t('newInThisProject')}><Plus size={15} /></Button>

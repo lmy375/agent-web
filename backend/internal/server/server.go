@@ -52,6 +52,7 @@ func (s *Server) routes() http.Handler {
 	api.HandleFunc("GET /api/agents", s.listAgents)
 	api.HandleFunc("GET /api/system", s.systemInfo)
 	api.HandleFunc("GET /api/fs/dirs", s.listDirs)
+	api.HandleFunc("GET /api/git", s.gitBranch)
 	api.HandleFunc("GET /api/events", s.directoryEvents)
 
 	api.HandleFunc("GET /api/files/tree", s.listFiles)
@@ -308,7 +309,7 @@ func (s *Server) listDirs(w http.ResponseWriter, r *http.Request) {
 // --- threads ---
 
 func (s *Server) listThreads(w http.ResponseWriter, r *http.Request) {
-	list, err := s.svc.ListThreads(r.URL.Query().Get("cursor"), intParam(r, "limit", 50, 1, 200))
+	list, err := s.svc.ListThreads(r.Context(), r.URL.Query().Get("cursor"), intParam(r, "limit", 50, 1, 200))
 	writeResult(w, http.StatusOK, list, err)
 }
 
@@ -322,7 +323,7 @@ func (s *Server) createThread(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getThread(w http.ResponseWriter, r *http.Request) {
-	detail, err := s.svc.GetThread(r.PathValue("id"))
+	detail, err := s.svc.GetThread(r.Context(), r.PathValue("id"))
 	writeResult(w, http.StatusOK, detail, err)
 }
 
@@ -331,7 +332,7 @@ func (s *Server) updateThread(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	summary, err := s.svc.UpdateThread(r.PathValue("id"), body)
+	summary, err := s.svc.UpdateThread(r.Context(), r.PathValue("id"), body)
 	writeResult(w, http.StatusOK, summary, err)
 }
 
@@ -359,7 +360,7 @@ func (s *Server) searchFiles(w http.ResponseWriter, r *http.Request) {
 		protocol.WriteError(w, protocol.Errorf(protocol.CodeBadRequest, "q is required"))
 		return
 	}
-	result, err := s.svc.SearchFiles(r.PathValue("id"), query, intParam(r, "limit", 20, 1, 100))
+	result, err := s.svc.SearchFiles(r.Context(), r.PathValue("id"), query, intParam(r, "limit", 20, 1, 100))
 	writeResult(w, http.StatusOK, result, err)
 }
 
@@ -367,7 +368,7 @@ func (s *Server) searchFiles(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) threadEvents(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if _, err := s.svc.GetThread(id); err != nil {
+	if _, err := s.svc.GetThread(r.Context(), id); err != nil {
 		protocol.WriteError(w, err)
 		return
 	}

@@ -1,6 +1,7 @@
 package chat_test
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 	"time"
@@ -61,56 +62,43 @@ func TestDirectoryOrdersOnTheInstant(t *testing.T) {
 		t.Fatalf("put: %v", err)
 	}
 
-	page, hasMore, err := registry.Page(nil, 1)
+	records, err := registry.All()
 	if err != nil {
-		t.Fatalf("page: %v", err)
+		t.Fatalf("all: %v", err)
 	}
-	if len(page) != 1 || page[0].ThreadID != "claude_code:later" {
-		t.Fatalf("newest row should be the later instant, got %+v", page)
-	}
-	if !hasMore {
-		t.Fatal("expected an older row to remain")
-	}
-
-	cursor := protocol.ThreadKeyset{UpdatedAt: page[0].UpdatedAt, ThreadID: page[0].ThreadID}
-	rest, hasMore, err := registry.Page(&cursor, 1)
-	if err != nil {
-		t.Fatalf("page: %v", err)
-	}
-	if len(rest) != 1 || rest[0].ThreadID != "claude_code:whole" {
-		t.Fatalf("cursor should hand back the earlier instant, got %+v", rest)
-	}
-	if hasMore {
-		t.Fatal("expected no rows past the last one")
+	if len(records) != 2 || records[0].ThreadID != "claude_code:later" || records[1].ThreadID != "claude_code:whole" {
+		t.Fatalf("newest row should be the later instant, got %+v", records)
 	}
 }
 
 // TestKeysetBreaksTiesOnThreadID covers the second half of the cursor: rows
 // sharing an instant page by descending id, with no row seen twice or skipped.
 func TestKeysetBreaksTiesOnThreadID(t *testing.T) {
-	registry := newRegistry(t)
 	same := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	for _, id := range []string{"claude_code:a", "claude_code:b", "claude_code:c"} {
-		if err := registry.Put(record(id, same)); err != nil {
-			t.Fatalf("put: %v", err)
-		}
+	native := []chat.NativeSession{}
+	for _, id := range []string{"a", "b", "c"} {
+		native = append(native, chat.NativeSession{
+			NativeID: id, ThreadID: "claude_code:" + id, Cwd: "/tmp", UpdatedAt: same,
+		})
 	}
+	backend := claudeLike(protocol.KindClaudeCode)
+	backend.native = native
+	svc := newService(t, backend)
 
 	seen := []string{}
-	var cursor *protocol.ThreadKeyset
+	cursor := ""
 	for {
-		page, hasMore, err := registry.Page(cursor, 2)
+		page, err := svc.ListThreads(context.Background(), cursor, 2)
 		if err != nil {
-			t.Fatalf("page: %v", err)
+			t.Fatalf("list: %v", err)
 		}
-		for _, row := range page {
+		for _, row := range page.Threads {
 			seen = append(seen, row.ThreadID)
 		}
-		if !hasMore {
+		if page.NextCursor == nil {
 			break
 		}
-		last := page[len(page)-1]
-		cursor = &protocol.ThreadKeyset{UpdatedAt: last.UpdatedAt, ThreadID: last.ThreadID}
+		cursor = *page.NextCursor
 	}
 
 	want := []string{"claude_code:c", "claude_code:b", "claude_code:a"}
@@ -151,9 +139,10 @@ func TestSummariesAreComposedWithNothingOpen(t *testing.T) {
 		registry.Update(rec.ThreadID, func(r *chat.ThreadRecord) { r.Title = &title })
 	})
 	deadline(t, "Republish", func() { registry.Republish(rec.ThreadID) })
-	deadline(t, "Page", func() {
-		if page, _, err := registry.Page(nil, 10); err != nil || len(page) != 1 || page[0].RunState != protocol.StateRunning {
-			t.Errorf("expected one running row, got %+v", page)
+	deadline(t, "All", func() {
+		records, err := registry.All()
+		if err != nil || len(records) != 1 || registry.Summary(records[0]).RunState != protocol.StateRunning {
+			t.Errorf("expected one running row, got %+v", records)
 		}
 	})
 	deadline(t, "Remove", func() {

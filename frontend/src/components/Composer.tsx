@@ -1,6 +1,6 @@
 import { LocalizedError, asDisplayError, type DisplayError } from '@/i18n/core'
 import { useI18n } from '@/i18n'
-import { ArrowUp, CornerDownLeft, Plus, Square } from 'lucide-react'
+import { ArrowUp, CornerDownLeft, FolderOpen, GitBranch, Plus, Square } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentDescriptor, ContextUsage, ImageBlock, OptionGroup, ThreadOptions, ThreadSummary, TurnSummary } from '@/lib/protocol'
 import { api } from '@/lib/api'
@@ -32,6 +32,7 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
   const [text, setText] = useState('')
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [problem, setProblem] = useState<DisplayError | null>(null)
+  const [branch, setBranch] = useState('')
   const [menu, setMenu] = useState<Menu>(null)
   const [fileResult, setFileResult] = useState<{ query: string; paths: string[] }>({ query: '', paths: [] })
   const [highlight, setHighlight] = useState(0)
@@ -50,6 +51,16 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
     node.style.height = 'auto'
     node.style.height = `${Math.min(node.scrollHeight, 320)}px`
   }, [text])
+
+  useEffect(() => {
+    let live = true
+    setBranch('')
+    api.gitBranch(thread.cwd).then(
+      (info) => { if (live) setBranch(info.branch) },
+      () => {},
+    )
+    return () => { live = false }
+  }, [thread.cwd])
 
   const commands = useMemo(() => {
     if (menu?.kind !== 'slash') return []
@@ -179,6 +190,16 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
   return (
     <div className="shrink-0 bg-surface">
       <div className="conversation-width px-4 pb-3 pt-2 md:px-10 md:pb-4">
+        <div className="mb-2 flex min-w-0 items-center gap-2 px-1 font-mono text-[11px] text-ink-faint">
+          <FolderOpen size={12} strokeWidth={1.6} className="shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate" title={thread.cwd}>{thread.cwd}</span>
+          {branch && (
+            <span className="flex shrink-0 items-center gap-1 text-ink-soft" title={branch}>
+              <GitBranch size={12} strokeWidth={1.6} className="shrink-0" aria-hidden="true" />
+              <span className="truncate">{branch}</span>
+            </span>
+          )}
+        </div>
         {problem && (
           <div className="mb-2 flex items-center justify-between rounded-[4px] bg-failed/10 px-2 py-1 text-xs text-failed">
             {formatError(problem)}

@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"log"
 	"os"
 	"sort"
 	"strings"
@@ -11,6 +12,13 @@ import (
 	"github.com/lmy375/agent-web/agent-one/fsx"
 	"github.com/lmy375/agent-web/agent-one/protocol"
 )
+
+// nativeCacheTTL is how long a backend's harness-side session list is reused.
+// The directory is read twice on every page load (the fetch and the stream
+// reconnect) and once per older page, and listing a remote CLI's history can
+// cost a process start; a short cache keeps those reads cheap without making
+// a terminal session invisible for long.
+const nativeCacheTTL = 5 * time.Second
 
 // rememberedPrompts is how many client_message_ids the replay check keeps.
 // Recognising a replay from process memory only is deliberate: this is one
@@ -65,14 +73,23 @@ type Service struct {
 	registry *Registry
 	hub      *Hub
 	prompts  *promptLedger
+
+	nativeMu    sync.Mutex
+	nativeCache map[protocol.AgentKind]cachedNative
+}
+
+type cachedNative struct {
+	fetched  time.Time
+	sessions []NativeSession
 }
 
 func NewService(registry *Registry, hub *Hub, backends ...Backend) *Service {
 	s := &Service{
-		backends: map[protocol.AgentKind]Backend{},
-		registry: registry,
-		hub:      hub,
-		prompts:  newPromptLedger(),
+		backends:    map[protocol.AgentKind]Backend{},
+		registry:    registry,
+		hub:         hub,
+		prompts:     newPromptLedger(),
+		nativeCache: map[protocol.AgentKind]cachedNative{},
 	}
 	for _, b := range backends {
 		s.backends[b.Kind()] = b
@@ -99,17 +116,91 @@ func (s *Service) runState(rec ThreadRecord) protocol.ThreadRunState {
 	return backend.RunState(rec.ThreadID)
 }
 
-func (s *Service) backendFor(threadID string) (Backend, ThreadRecord, error) {
+func (s *Service) backendFor(ctx context.Context, threadID string) (Backend, ThreadRecord, error) {
 	rec, err := s.registry.Get(threadID)
-	if err != nil {
+	if err == nil {
+		backend, ok := s.backends[rec.AgentKind]
+		if !ok {
+			return nil, ThreadRecord{}, protocol.Errorf(protocol.CodeAgentUnavailable,
+				"no backend for agent kind %s", rec.AgentKind)
+		}
+		return backend, rec, nil
+	}
+	if protocolErr, ok := err.(*protocol.Error); !ok || protocolErr.Code != protocol.CodeThreadNotFound {
 		return nil, ThreadRecord{}, err
 	}
-	backend, ok := s.backends[rec.AgentKind]
+	return s.materialize(ctx, threadID)
+}
+
+// materialize turns a harness session the directory listed into a registry row
+// the first time the owner opens or continues it. Its native id, cwd and title
+// come from the same lookup that produced the directory row, so every later
+// request resumes the session the harness already has.
+func (s *Service) materialize(ctx context.Context, threadID string) (Backend, ThreadRecord, error) {
+	kind, _, ok := strings.Cut(threadID, ":")
+	backend, ok := s.backends[protocol.AgentKind(kind)]
 	if !ok {
-		return nil, ThreadRecord{}, protocol.Errorf(protocol.CodeAgentUnavailable,
-			"no backend for agent kind %s", rec.AgentKind)
+		return nil, ThreadRecord{}, protocol.Errorf(protocol.CodeThreadNotFound, "unknown thread %s", threadID)
 	}
-	return backend, rec, nil
+	sessions, err := s.nativeSessions(ctx, backend)
+	if err != nil {
+		return nil, ThreadRecord{}, protocol.Errorf(protocol.CodeInternal,
+			"cannot read %s history: %v", backend.Kind(), err)
+	}
+	for _, session := range sessions {
+		if session.ThreadID != threadID {
+			continue
+		}
+		if session.NativeID == "" || session.Cwd == "" {
+			break
+		}
+		now := time.Now().UTC()
+		createdAt := session.CreatedAt
+		if createdAt.IsZero() {
+			createdAt = session.UpdatedAt
+		}
+		if createdAt.IsZero() {
+			createdAt = now
+		}
+		updatedAt := session.UpdatedAt
+		if updatedAt.IsZero() {
+			updatedAt = createdAt
+		}
+		rec := ThreadRecord{
+			ThreadID:  threadID,
+			AgentKind: backend.Kind(),
+			NativeID:  session.NativeID,
+			Cwd:       session.Cwd,
+			Title:     session.Title,
+			CreatedAt: createdAt,
+			UpdatedAt: updatedAt,
+		}
+		stored, err := s.registry.Ensure(rec)
+		if err != nil {
+			return nil, ThreadRecord{}, err
+		}
+		return backend, stored, nil
+	}
+	return nil, ThreadRecord{}, protocol.Errorf(protocol.CodeThreadNotFound, "unknown thread %s", threadID)
+}
+
+// nativeSessions asks one backend for its harness-side conversations, reusing
+// the last answer for nativeCacheTTL.
+func (s *Service) nativeSessions(ctx context.Context, backend Backend) ([]NativeSession, error) {
+	s.nativeMu.Lock()
+	entry, cached := s.nativeCache[backend.Kind()]
+	s.nativeMu.Unlock()
+	if cached && time.Since(entry.fetched) < nativeCacheTTL {
+		return entry.sessions, nil
+	}
+	sessions, err := backend.NativeSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.nativeMu.Lock()
+	s.nativeCache[backend.Kind()] = cachedNative{fetched: time.Now(), sessions: sessions}
+	s.nativeMu.Unlock()
+	return sessions, nil
 }
 
 // DescribeAgents probes every kind at once; a probe that fails becomes an
@@ -183,7 +274,10 @@ func (s *Service) SaveSettings(settings protocol.WorkspaceSettings) (protocol.Wo
 	return settings, nil
 }
 
-func (s *Service) ListThreads(cursor string, limit int) (protocol.ThreadList, error) {
+// ListThreads is the merged directory: registry rows plus every harness
+// session not yet represented by one. Registry rows win on a native id match,
+// so a conversation shows once whether it started here or in a terminal.
+func (s *Service) ListThreads(ctx context.Context, cursor string, limit int) (protocol.ThreadList, error) {
 	var keyset *protocol.ThreadKeyset
 	if cursor != "" {
 		parsed, err := protocol.ParseKeyset(cursor)
@@ -192,13 +286,82 @@ func (s *Service) ListThreads(cursor string, limit int) (protocol.ThreadList, er
 		}
 		keyset = &parsed
 	}
-	threads, hasMore, err := s.registry.Page(keyset, limit)
+	records, err := s.registry.All()
 	if err != nil {
 		return protocol.ThreadList{}, err
 	}
-	list := protocol.ThreadList{Threads: threads}
-	if hasMore && len(threads) > 0 {
-		next := threads[len(threads)-1].Keyset().Encode()
+	rows := make([]protocol.ThreadSummary, 0, len(records))
+	knownThreads := make(map[string]bool, len(records))
+	knownNative := map[protocol.AgentKind]map[string]bool{}
+	for _, rec := range records {
+		rows = append(rows, s.registry.Summary(rec))
+		knownThreads[rec.ThreadID] = true
+		native := rec.NativeID
+		if native == "" {
+			native = LocalID(rec.ThreadID)
+		}
+		if knownNative[rec.AgentKind] == nil {
+			knownNative[rec.AgentKind] = map[string]bool{}
+		}
+		knownNative[rec.AgentKind][native] = true
+	}
+
+	backends := s.sortedBackends()
+	nativeLists := make([][]NativeSession, len(backends))
+	nativeErrs := make([]error, len(backends))
+	var wg sync.WaitGroup
+	for i, backend := range backends {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			nativeLists[i], nativeErrs[i] = s.nativeSessions(ctx, backend)
+		}()
+	}
+	wg.Wait()
+	for i, backend := range backends {
+		if nativeErrs[i] != nil {
+			log.Printf("agent-web: cannot list %s sessions: %v", backend.Kind(), nativeErrs[i])
+			continue
+		}
+		known := knownNative[backend.Kind()]
+		for _, session := range nativeLists[i] {
+			if session.ThreadID == "" || session.NativeID == "" || session.Cwd == "" {
+				continue
+			}
+			if known[session.NativeID] || knownThreads[session.ThreadID] {
+				continue
+			}
+			knownThreads[session.ThreadID] = true
+			rows = append(rows, protocol.ThreadSummary{
+				ThreadID:  session.ThreadID,
+				AgentKind: backend.Kind(),
+				Title:     session.Title,
+				Cwd:       session.Cwd,
+				UpdatedAt: session.UpdatedAt,
+				RunState:  protocol.StateIdle,
+			})
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if !rows[i].UpdatedAt.Equal(rows[j].UpdatedAt) {
+			return rows[i].UpdatedAt.After(rows[j].UpdatedAt)
+		}
+		return rows[i].ThreadID > rows[j].ThreadID
+	})
+	if keyset != nil {
+		kept := rows[:0]
+		for _, row := range rows {
+			if row.UpdatedAt.Before(keyset.UpdatedAt) ||
+				(row.UpdatedAt.Equal(keyset.UpdatedAt) && row.ThreadID < keyset.ThreadID) {
+				kept = append(kept, row)
+			}
+		}
+		rows = kept
+	}
+	list := protocol.ThreadList{Threads: rows}
+	if len(rows) > limit {
+		list.Threads = rows[:limit]
+		next := list.Threads[limit-1].Keyset().Encode()
 		list.NextCursor = &next
 	}
 	return list, nil
@@ -248,8 +411,8 @@ func (s *Service) CreateThread(ctx context.Context, req protocol.CreateThreadReq
 	return s.registry.Summary(rec), nil
 }
 
-func (s *Service) GetThread(threadID string) (protocol.ThreadDetail, error) {
-	backend, rec, err := s.backendFor(threadID)
+func (s *Service) GetThread(ctx context.Context, threadID string) (protocol.ThreadDetail, error) {
+	backend, rec, err := s.backendFor(ctx, threadID)
 	if err != nil {
 		return protocol.ThreadDetail{}, err
 	}
@@ -270,9 +433,12 @@ func (s *Service) GetThread(threadID string) (protocol.ThreadDetail, error) {
 	}, nil
 }
 
-func (s *Service) UpdateThread(threadID string, req protocol.UpdateThreadRequest) (protocol.ThreadSummary, error) {
+func (s *Service) UpdateThread(ctx context.Context, threadID string, req protocol.UpdateThreadRequest) (protocol.ThreadSummary, error) {
 	if req.Title == "" || len(req.Title) > 200 {
 		return protocol.ThreadSummary{}, protocol.Errorf(protocol.CodeBadRequest, "title must be 1-200 characters")
+	}
+	if _, _, err := s.backendFor(ctx, threadID); err != nil {
+		return protocol.ThreadSummary{}, err
 	}
 	title := req.Title
 	rec, err := s.registry.Update(threadID, func(rec *ThreadRecord) { rec.Title = &title })
@@ -283,7 +449,7 @@ func (s *Service) UpdateThread(threadID string, req protocol.UpdateThreadRequest
 }
 
 func (s *Service) DeleteThread(ctx context.Context, threadID string) error {
-	backend, rec, err := s.backendFor(threadID)
+	backend, rec, err := s.backendFor(ctx, threadID)
 	if err != nil {
 		return err
 	}
@@ -294,7 +460,7 @@ func (s *Service) DeleteThread(ctx context.Context, threadID string) error {
 }
 
 func (s *Service) Transcript(ctx context.Context, threadID, before string, limit int) (protocol.TranscriptPage, error) {
-	backend, rec, err := s.backendFor(threadID)
+	backend, rec, err := s.backendFor(ctx, threadID)
 	if err != nil {
 		return protocol.TranscriptPage{}, err
 	}
@@ -337,7 +503,7 @@ func (s *Service) Handle(ctx context.Context, threadID string, cmd protocol.Clie
 	if err := cmd.Validate(); err != nil {
 		return err
 	}
-	backend, rec, err := s.backendFor(threadID)
+	backend, rec, err := s.backendFor(ctx, threadID)
 	if err != nil {
 		return err
 	}
@@ -359,7 +525,7 @@ func (s *Service) Handle(ctx context.Context, threadID string, cmd protocol.Clie
 		// is worth more in a directory than a better one that arrives later.
 		s.registry.Update(threadID, func(r *ThreadRecord) {
 			if r.Title == nil {
-				if title := titleFrom(cmd.Text); title != "" {
+				if title := TitleFrom(cmd.Text); title != "" {
 					r.Title = &title
 				}
 			}
@@ -416,8 +582,8 @@ func (s *Service) Handle(ctx context.Context, threadID string, cmd protocol.Clie
 	return protocol.Errorf(protocol.CodeBadRequest, "unknown command type %q", cmd.Type)
 }
 
-func (s *Service) SearchFiles(threadID, query string, limit int) (protocol.FileSearchResult, error) {
-	_, rec, err := s.backendFor(threadID)
+func (s *Service) SearchFiles(ctx context.Context, threadID, query string, limit int) (protocol.FileSearchResult, error) {
+	_, rec, err := s.backendFor(ctx, threadID)
 	if err != nil {
 		return protocol.FileSearchResult{}, err
 	}
@@ -442,8 +608,9 @@ func ValidateCwd(path string) (string, error) {
 	return resolved, nil
 }
 
-// titleFrom is the first line of a prompt, short enough for a sidebar row.
-func titleFrom(text string) string {
+// TitleFrom is the first line of a prompt, short enough for a sidebar row and
+// for the title a harness session inherited from its first user message.
+func TitleFrom(text string) string {
 	line := strings.TrimSpace(strings.SplitN(strings.TrimSpace(text), "\n", 2)[0])
 	if runes := []rune(line); len(runes) > 60 {
 		return strings.TrimSpace(string(runes[:59])) + "\u2026"

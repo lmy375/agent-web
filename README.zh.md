@@ -293,30 +293,38 @@ SDK 事件流直接采用 ACP `session/update` 的类型名和字段结构：`ag
 - [agent-one/protocol](agent-one/protocol)——共享词汇表。
   有闭合枚举，每个成员都有注释说明它对应的原生值；20 种服务端事件；5 种客户端命令；3 种交互类型。
 - [agent-one/chat](agent-one/chat)——`Service` 按类型分发，是所有类型无关策略的唯一所在。
-  `Registry` 是 SQLite 数据库，保存这个界面创建过的线程（因此线程列表从不显示别人在终端里启动的会话），
+  `Registry` 是 SQLite 数据库，保存这个界面创建的线程、首次打开时从各 harness 本地历史生成的线程记录，
   以及一行工作区设置；`ThreadRecord` 既是数据行也是映射后的模型，数据库结构每次启动都会迁移。
+  `Service` 把注册表记录和各 harness 自己列出的本地会话按原生 id 去重合并，因此在终端启动的会话也会出现在目录里并能在浏览器打开；
+  首次打开、重命名、修改选项或发送消息时写入注册表记录。
   `Hub` 把事件分发给按线程和按目录订阅的客户端。
 - [agent-one/agents/claudecode](agent-one/agents/claudecode)——
   `claude --print --input-format stream-json`，控制通道复用在同一组管道上（`initialize`、`interrupt`、
   `set_model`、`get_context_usage` 以及 CLI 的 `can_use_tool` 请求）。每个活跃线程一个子进程，
   空闲时回收，恢复时使用 `--resume`。`--thinking-display summarized` 让推理内容携带文本一起到达。
+  目录从 `~/.claude/projects` 下的转录文件读取本地会话。
 - [agent-one/agents/codex](agent-one/agents/codex)——所有线程共用一个
   `codex app-server`，通过 stdio 传输 JSON-RPC，通知按 `threadId` 路由，审批以 JSON-RPC 响应作答。
   启动时传入 `-c model_reasoning_summary=detailed`，否则服务端完全不会输出推理内容。
+  目录通过 `thread/list` 列出所有 provider 的会话。
 - [agent-one/agents/opencode](agent-one/agents/opencode)——自己托管一个
   `opencode serve`，所有线程共用一个 SSE 订阅，每个调用通过 `?directory=` 限定到线程所在的项目。
+  目录读取 `/session` 列出所有项目的会话。
 - [agent-one/agents/pi](agent-one/agents/pi)——`pi --mode rpc`，
   每个活跃线程一个子进程，两个方向每行一个 JSON 对象，每条命令按 id 应答。新线程把 pi 的会话 id
   固定为自己的 id；被回收的线程通过 `--session` 重新打开 pi 指定的会话文件，历史记录直接从该文件读取。
+  目录同时扫描 pi 自己的 agent 目录和生成的 `<AGENT_WEB_DATA_DIR>/pi-agent` 目录下的会话。
 - [agent-one/agents/acpclient](agent-one/agents/acpclient)——豆包（`doubao acp serve`）和 WorkBuddy（`codebuddy --acp`）共用的
   ACP over stdio 适配器，每个活跃线程一个子进程，空闲时回收并用 `session/load` 恢复。
   新线程来自 `session/new`，审批和退出计划来自 `session/request_permission`，WorkBuddy 的历史记录从本地 JSONL 转录文件读取。
+  目录通过 ACP `session/list` 列出会话，WorkBuddy 还会合并扫描本地 JSONL 项目目录。
   配置了工作区模型端点时，WorkBuddy 通过生成的 `<AGENT_WEB_DATA_DIR>/workbuddy/models.json` 使用该端点，
   其配置目录中的 `projects` 链接回原目录以共享转录，无需登录账号；豆包始终使用账号登录后的模型列表。
 - [agent-one/agents/dsh](agent-one/agents/dsh)——`dsh --profile sdk`，
   每个活跃线程一个子进程，通过 stdio 传输按行分隔的 JSON-RPC 2.0，审批和问题以 JSON-RPC 响应作答。
   由于 SDK profile 没有列出模型的调用，探针启动一次性的 `--profile acp` 会话读取模型列表和推理等级。
-  被回收的线程通过 `session/resume` 恢复；历史记录直接从 `$DSH_HOME/sessions` 下 zstd 压缩的 JSONL 日志读取。
+  被回收的线程通过 `session/resume` 恢复；历史记录直接从 `$DSH_HOME/sessions` 下 zstd 压缩的 JSONL 日志读取，
+  目录也从这里发现本地会话。
 - [frontend/src/store/transcript.ts](frontend/src/store/transcript.ts)——用同一个函数折叠实时事件和回放历史，
   因此刷新页面后的渲染结果与实时事件流完全一致。
 
@@ -324,8 +332,8 @@ SDK 事件流直接采用 ACP `session/update` 的类型名和字段结构：`ag
 
 1. **目录级事件流。** `thread_updated` 本可以只放在线程自己的事件流里，但那样浏览器侧边栏只能轮询，
    所以 `/api/events` 一次推送所有线程的目录事件。
-2. **一个注册表，而不是每个后端一个。** 每个 harness 都能原生列出自己的线程，但线程列表只显示
-   这个界面创建过的线程，所以一个共享注册表取代了五个几乎相同的实现，合并列表也变成一次排序，无需归并。
+2. **共享一个注册表并合并各 harness 的本地历史。** 各 harness 继续列出自己的会话，目录把本地列表和共享注册表合并；
+   在其他地方创建的会话首次打开时才写入一行记录，后续所有命令都操作同一条记录，无需为每个后端单独建库。
 3. **单密码校验代替逐用户身份**，`cwd` 只校验"是绝对路径、存在、是目录"，不限制在固定的项目根目录集合内。
 
 ## 注意事项与限制

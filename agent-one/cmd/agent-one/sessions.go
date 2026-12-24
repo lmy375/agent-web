@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -25,13 +26,15 @@ func runSessions(args []string, stdout, stderr io.Writer) int {
 	if ok, code := parseFlags(fs, args); !ok {
 		return code
 	}
+	ctx, cancel := signalContext()
+	defer cancel()
 	svc, err := common.open()
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
 	defer svc.Close()
-	threads, nextCursor, err := listAll(svc, *limit)
+	threads, nextCursor, err := listAll(ctx, svc, *limit)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
@@ -59,7 +62,7 @@ func runSessions(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func listAll(svc *chat.Service, limit int) ([]protocol.ThreadSummary, *string, error) {
+func listAll(ctx context.Context, svc *chat.Service, limit int) ([]protocol.ThreadSummary, *string, error) {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -67,7 +70,7 @@ func listAll(svc *chat.Service, limit int) ([]protocol.ThreadSummary, *string, e
 	cursor := ""
 	for len(threads) < limit {
 		batch := min(100, limit-len(threads))
-		list, err := svc.ListThreads(cursor, batch)
+		list, err := svc.ListThreads(ctx, cursor, batch)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -107,7 +110,7 @@ func runShow(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer svc.Close()
-	detail, err := svc.GetThread(threadID)
+	detail, err := svc.GetThread(ctx, threadID)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1

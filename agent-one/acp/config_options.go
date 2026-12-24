@@ -28,7 +28,7 @@ func (b *bridge) handleSetConfigOption(ctx context.Context, raw json.RawMessage)
 	}); err != nil {
 		return nil, nil, rpcErrorFrom(err)
 	}
-	detail, err := b.svc.GetThread(params.SessionID)
+	detail, err := b.svc.GetThread(ctx, params.SessionID)
 	if err != nil {
 		return nil, nil, rpcErrorFrom(err)
 	}

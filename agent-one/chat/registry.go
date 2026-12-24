@@ -18,11 +18,14 @@ import (
 // ThreadRecord is one directory row plus what the next process start needs, and
 // is also the mapped model: the table is this struct and nothing else.
 //
-// Options has every knob the kind offers filled; it stays one JSON column
-// because it is kind-specific and grows with the descriptors, and a column per
-// knob would tie the schema to the protocol's enum set. UpdatedAt is this
-// server's own clock (create, prompt, turn end, rename), so the keyset cursor
-// never depends on a harness file's mtime.
+// Options has every knob the kind offers filled on a thread created here; it
+// stays one JSON column because it is kind-specific and grows with the
+// descriptors, and a column per knob would tie the schema to the protocol's
+// enum set. A row materialized from a harness's own history starts with empty
+// options, so resuming the conversation keeps the settings the harness
+// recorded for it. UpdatedAt is this server's clock for threads created here
+// and the harness's last activity for imported ones; the directory's keyset
+// cursor sorts on this column.
 //
 // NativeID is the harness's own identifier and is deliberately not the thread
 // id's suffix: Claude lets us pin a session id up front, but Codex and OpenCode
@@ -62,9 +65,9 @@ func (settingsRow) TableName() string { return "settings" }
 
 const settingsRowID = 1
 
-// Registry is this web UI's SQLite database: the threads it created, so the
-// union directory never lists a session someone started in a terminal, and the
-// workspace settings, so a preference follows the owner to any browser.
+// Registry is this web UI's SQLite database: the threads it created or
+// materialized from a harness's own history, and the workspace settings, so a
+// preference follows the owner to any browser.
 type Registry struct {
 	db *gorm.DB
 
@@ -162,6 +165,24 @@ func (r *Registry) Put(rec ThreadRecord) error {
 	}
 	r.publishRow(rec)
 	return nil
+}
+
+// Ensure inserts rec when no row has its id and returns the stored row either
+// way, so two requests opening the same harness session at once do not
+// overwrite what the first one already changed.
+func (r *Registry) Ensure(rec ThreadRecord) (ThreadRecord, error) {
+	result := r.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&rec)
+	if result.Error != nil {
+		return ThreadRecord{}, protocol.Errorf(protocol.CodeInternal, "cannot store thread %s: %v", rec.ThreadID, result.Error)
+	}
+	stored, err := r.Get(rec.ThreadID)
+	if err != nil {
+		return ThreadRecord{}, err
+	}
+	if result.RowsAffected > 0 {
+		r.publishRow(stored)
+	}
+	return stored, nil
 }
 
 // Update mutates one record in place, bumps UpdatedAt, publishes the row and
@@ -297,28 +318,14 @@ func (r *Registry) Summary(rec ThreadRecord) protocol.ThreadSummary {
 	}
 }
 
-// Page returns rows strictly before the cursor in (updated_at, thread_id)
-// descending order, and whether older ones exist.
-func (r *Registry) Page(cursor *protocol.ThreadKeyset, limit int) ([]protocol.ThreadSummary, bool, error) {
-	// The row-value comparison is ThreadKeyset order. One row past the limit is
-	// read so that "older ones exist" needs no second query.
-	query := r.db.Order("updated_at DESC, thread_id DESC").Limit(limit + 1)
-	if cursor != nil {
-		query = query.Where("(updated_at, thread_id) < (?, ?)", cursor.UpdatedAt, cursor.ThreadID)
-	}
+// All returns every row, newest first, for the service to merge with the
+// sessions harnesses recorded on their own.
+func (r *Registry) All() ([]ThreadRecord, error) {
 	var records []ThreadRecord
-	if err := query.Find(&records).Error; err != nil {
-		return nil, false, protocol.Errorf(protocol.CodeInternal, "cannot list threads: %v", err)
+	if err := r.db.Order("updated_at DESC, thread_id DESC").Find(&records).Error; err != nil {
+		return nil, protocol.Errorf(protocol.CodeInternal, "cannot list threads: %v", err)
 	}
-	hasMore := len(records) > limit
-	if hasMore {
-		records = records[:limit]
-	}
-	out := make([]protocol.ThreadSummary, 0, len(records))
-	for _, rec := range records {
-		out = append(out, r.Summary(rec))
-	}
-	return out, hasMore, nil
+	return records, nil
 }
 
 // Settings reads the workspace settings. An install where nothing has been

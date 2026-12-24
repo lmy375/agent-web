@@ -46,6 +46,16 @@ export function baseName(path: string): string {
   return trimmed.slice(trimmed.lastIndexOf('/') + 1) || '/'
 }
 
+/** Keep the trailing segments of a path that fits `max` characters, replacing
+ *  the leading segments with `...`. */
+export function shortenPath(path: string, max = 24): string {
+  if (path.length <= max) return path
+  if (max <= 3) return '...'
+  const tail = path.slice(path.length - (max - 3))
+  const slash = tail.indexOf('/')
+  return '...' + (slash >= 0 && slash < tail.length - 1 ? tail.slice(slash) : tail)
+}
+
 /** `/Users/me/code` -> `~/code`, so paths stay readable in a narrow sidebar. */
 export function homeRelative(path: string, home?: string | null): string {
   if (!home) return path

@@ -50,6 +50,7 @@ export const api = {
   agents: () => call<AgentDescriptor[]>('/agents'),
   system: () => call<SystemInfo>('/system'),
   dirs: (path?: string) => call<DirListing>('/fs/dirs' + (path ? `?path=${encodeURIComponent(path)}` : '')),
+  gitBranch: (path: string) => call<{ branch: string }>(`/git?path=${encodeURIComponent(path)}`),
 
   threads: (cursor?: string) => call<ThreadList>('/threads' + (cursor ? `?cursor=${encodeURIComponent(cursor)}` : '')),
   createThread: (body: CreateThread) => post<ThreadSummary>('/threads', body),

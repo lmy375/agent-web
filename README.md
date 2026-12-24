@@ -383,44 +383,54 @@ only changes the envelope and does not translate update fields.
   20 server events; 5 client commands; 3 interaction kinds.
 - [agent-one/chat](agent-one/chat) — `Service` dispatches by kind
   and is the single place kind-neutral policy lives. `Registry` is the SQLite
-  database of threads this UI created, so the directory never lists a session
-  someone started in a terminal, and of the one row of workspace settings;
+  database of threads created here or materialized on first open from a
+  harness's own history, plus the one row of workspace settings;
   `ThreadRecord` is both the row and the mapped model, and the schema is
-  migrated on every start. `Hub` fans events out to per-thread and directory
-  subscribers.
+  migrated on every start. The directory merges registry rows with every
+  harness's local sessions, deduplicated by native id, so conversations
+  started in a terminal show up and open in the browser; the first open,
+  rename, option change or prompt stores the row. `Hub` fans events out to
+  per-thread and directory subscribers.
 - [agent-one/agents/claudecode](agent-one/agents/claudecode) —
   `claude --print --input-format stream-json` plus the control channel
   multiplexed onto the same pipes (`initialize`, `interrupt`, `set_model`,
   `get_context_usage`, and the CLI's `can_use_tool` prompts). One subprocess per
   live thread, reaped when idle, resumed with `--resume`. `--thinking-display
-  summarized` is what makes reasoning arrive with text in it.
+  summarized` is what makes reasoning arrive with text in it. The directory
+  lists the transcripts under `~/.claude/projects`.
 - [agent-one/agents/codex](agent-one/agents/codex) — one
   `codex app-server` for every thread, JSON-RPC over stdio, notifications routed
   by `threadId` and approvals answered as JSON-RPC responses. Started with
   `-c model_reasoning_summary=detailed`, without which the server streams no
-  reasoning at all.
+  reasoning at all. The directory lists threads from every provider through
+  `thread/list`.
 - [agent-one/agents/opencode](agent-one/agents/opencode) — a
   hosted `opencode serve`, one SSE subscription for all threads, `?directory=`
-  scoping each call to its thread's project.
+  scoping each call to its thread's project. The directory reads `/session`
+  across all projects.
 - [agent-one/agents/pi](agent-one/agents/pi) — `pi --mode rpc`,
   one subprocess per live thread, one JSON object per line each way, every
   command answered by id. A new thread pins pi's session id to its own; a
   reaped thread reopens the session file pi named with `--session`, and
-  history is read straight from that file.
+  history is read straight from that file. The directory scans both pi's own
+  agent directory and the generated `<AGENT_WEB_DATA_DIR>/pi-agent` sessions.
 - [agent-one/agents/acpclient](agent-one/agents/acpclient) — ACP over stdio
   shared by 豆包 (`doubao acp serve`) and WorkBuddy (`codebuddy --acp`), one
   subprocess per live thread, reaped when idle and resumed with `session/load`.
   New threads come from `session/new`, approvals and plan exits from
   `session/request_permission`, and WorkBuddy's history is read from its local
-  JSONL transcript. WorkBuddy follows the workspace model override through a
-  generated `models.json`; 豆包 keeps its account models.
+  JSONL transcript. The directory uses ACP `session/list` and, for WorkBuddy,
+  also scans its local JSONL projects directory. WorkBuddy follows the
+  workspace model override through a generated `models.json`; 豆包 keeps its
+  account models.
 - [agent-one/agents/dsh](agent-one/agents/dsh) — `dsh --profile sdk`,
   one subprocess per live thread speaking newline-delimited JSON-RPC 2.0 over
   stdio, with approvals and questions answered as JSON-RPC responses. A
   throwaway `--profile acp` session probes the model list and reasoning levels,
   because the SDK profile has no call that lists them. A reaped thread resumes
   with `session/resume`; history is read from its zstd-compressed JSONL log
-  under `$DSH_HOME/sessions`.
+  under `$DSH_HOME/sessions`, which is also where the directory discovers its
+  sessions.
 - [frontend/src/store/transcript.ts](frontend/src/store/transcript.ts) — folds
   live events and replayed history through one function, which is why a reload
   renders exactly what the stream did.
@@ -430,10 +440,11 @@ Three design decisions worth calling out:
 1. **A directory stream.** `thread_updated` could have lived only on a thread's
    own stream, but then a browser sidebar would have to poll, so `/api/events`
    carries directory events for every thread at once.
-2. **One registry, not one per backend.** Each harness can list its own threads
-   natively, but the directory only ever shows threads this UI created, so a
-   single shared registry replaces five near-identical implementations and
-   makes the union list a sort rather than a merge.
+2. **One registry over every harness's own history.** Harnesses keep listing
+   their own sessions, and the directory merges those lists with one shared
+   registry; opening a session recorded elsewhere stores a row the first time,
+   so every later command works against the same record without a per-backend
+   database.
 3. **A single-password gate instead of per-user identity**, and `cwd` validated
    as "absolute, exists, is a directory" rather than against a fixed set of
    project roots.

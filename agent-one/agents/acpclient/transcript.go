@@ -89,6 +89,9 @@ func removeCodebuddySession(cwd, sessionID string) {
 type transcriptLine struct {
 	Type         string            `json:"type"`
 	Role         string            `json:"role"`
+	Cwd          string            `json:"cwd"`
+	CustomTitle  string            `json:"customTitle"`
+	Summary      string            `json:"summary"`
 	Subtype      string            `json:"subtype"`
 	UUID         string            `json:"uuid"`
 	ID           string            `json:"id"`

@@ -135,9 +135,9 @@ func (b *bridge) dispatch(ctx context.Context, method string, raw json.RawMessag
 	case "session/load":
 		return b.handleLoadSession(ctx, raw)
 	case "session/resume":
-		return b.handleResumeSession(raw)
+		return b.handleResumeSession(ctx, raw)
 	case "session/list":
-		return b.handleListSessions(raw)
+		return b.handleListSessions(ctx, raw)
 	case "session/prompt":
 		return b.handlePrompt(ctx, raw)
 	case "session/set_config_option":

@@ -27,6 +27,7 @@ type fakeBackend struct {
 	options  []protocol.ThreadOptions
 	answered []protocol.InteractionDecision
 	stopped  []string
+	native   []chat.NativeSession
 }
 
 func (f *fakeBackend) Kind() protocol.AgentKind                 { return f.kind }
@@ -45,6 +46,10 @@ func (f *fakeBackend) RuntimeInfo(context.Context) protocol.AgentRuntimeInfo {
 		Groups:   f.groups,
 		Commands: []protocol.SlashCommandInfo{},
 	}
+}
+
+func (f *fakeBackend) NativeSessions(context.Context) ([]chat.NativeSession, error) {
+	return f.native, nil
 }
 
 func (f *fakeBackend) RunState(string) protocol.ThreadRunState { return protocol.StateIdle }
@@ -251,7 +256,7 @@ func TestDirectoryIsOneListAcrossKinds(t *testing.T) {
 		time.Sleep(2 * time.Millisecond) // distinct updated_at, which is the sort key
 	}
 
-	first, err := svc.ListThreads("", 2)
+	first, err := svc.ListThreads(context.Background(), "", 2)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -263,7 +268,7 @@ func TestDirectoryIsOneListAcrossKinds(t *testing.T) {
 			first.Threads[0].ThreadID, first.Threads[1].ThreadID)
 	}
 
-	second, err := svc.ListThreads(*first.NextCursor, 2)
+	second, err := svc.ListThreads(context.Background(), *first.NextCursor, 2)
 	if err != nil {
 		t.Fatalf("second page: %v", err)
 	}

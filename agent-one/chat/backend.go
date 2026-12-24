@@ -8,9 +8,25 @@ package chat
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/lmy375/agent-web/agent-one/protocol"
 )
+
+// NativeSession is one conversation a harness recorded on its own, whether or
+// not this UI created it. NativeID is the harness's own identifier and matches
+// ThreadRecord.NativeID; ThreadID is the id the directory shows and every
+// later request uses, stable across calls and resolvable back to this session
+// when the service materializes a row for it. Times are the harness's own, as
+// no registry row exists until the owner opens or continues the session.
+type NativeSession struct {
+	NativeID  string
+	ThreadID  string
+	Cwd       string
+	Title     *string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
 
 // LiveState is the part of a thread's state that is not in the transcript:
 // Claude's pending can_use_tool futures, Codex's unanswered server requests,
@@ -47,6 +63,10 @@ type Backend interface {
 	// RuntimeInfo probes the harness and must not fail: a broken probe is an
 	// UnavailableReason, so one kind being down never hides the others.
 	RuntimeInfo(ctx context.Context) protocol.AgentRuntimeInfo
+	// NativeSessions lists the conversations the harness recorded on this
+	// machine, including ones started in a terminal. The service merges them
+	// into the directory, skipping any the registry already represents.
+	NativeSessions(ctx context.Context) ([]NativeSession, error)
 
 	// RunState answers for a thread with no process at all, which is Idle.
 	RunState(threadID string) protocol.ThreadRunState

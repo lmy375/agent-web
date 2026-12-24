@@ -88,7 +88,7 @@ func findDescriptor(descriptors []protocol.AgentDescriptor, kind protocol.AgentK
 	return protocol.AgentDescriptor{}, false
 }
 
-func (b *bridge) existingSession(raw json.RawMessage) (protocol.ThreadDetail, *session, *rpcError) {
+func (b *bridge) existingSession(ctx context.Context, raw json.RawMessage) (protocol.ThreadDetail, *session, *rpcError) {
 	var params loadSessionParams
 	if err := json.Unmarshal(raw, &params); err != nil {
 		return protocol.ThreadDetail{}, nil, invalidParams(err)
@@ -96,7 +96,7 @@ func (b *bridge) existingSession(raw json.RawMessage) (protocol.ThreadDetail, *s
 	if len(params.McpServers) > 0 {
 		return protocol.ThreadDetail{}, nil, &rpcError{Code: codeInvalidParams, Message: "mcpServers are not supported by agent-one; configure MCP servers in the underlying agent"}
 	}
-	detail, err := b.svc.GetThread(params.SessionID)
+	detail, err := b.svc.GetThread(ctx, params.SessionID)
 	if err != nil {
 		return protocol.ThreadDetail{}, nil, rpcErrorFrom(err)
 	}
@@ -108,7 +108,7 @@ func (b *bridge) existingSession(raw json.RawMessage) (protocol.ThreadDetail, *s
 }
 
 func (b *bridge) handleLoadSession(ctx context.Context, raw json.RawMessage) (any, func(), *rpcError) {
-	detail, s, rpcErr := b.existingSession(raw)
+	detail, s, rpcErr := b.existingSession(ctx, raw)
 	if rpcErr != nil {
 		return nil, nil, rpcErr
 	}
@@ -123,8 +123,8 @@ func (b *bridge) handleLoadSession(ctx context.Context, raw json.RawMessage) (an
 	return loadSessionResult{ConfigOptions: configOptions}, nil, nil
 }
 
-func (b *bridge) handleResumeSession(raw json.RawMessage) (any, func(), *rpcError) {
-	if _, _, rpcErr := b.existingSession(raw); rpcErr != nil {
+func (b *bridge) handleResumeSession(ctx context.Context, raw json.RawMessage) (any, func(), *rpcError) {
+	if _, _, rpcErr := b.existingSession(ctx, raw); rpcErr != nil {
 		return nil, nil, rpcErr
 	}
 	return struct{}{}, nil, nil
@@ -144,7 +144,7 @@ func checkSessionCwd(stored, requested string) error {
 	return nil
 }
 
-func (b *bridge) handleListSessions(raw json.RawMessage) (any, func(), *rpcError) {
+func (b *bridge) handleListSessions(ctx context.Context, raw json.RawMessage) (any, func(), *rpcError) {
 	var params listSessionsParams
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &params); err != nil {
@@ -159,7 +159,7 @@ func (b *bridge) handleListSessions(raw json.RawMessage) (any, func(), *rpcError
 		}
 		filterCwd = cwd
 	}
-	list, err := b.svc.ListThreads(params.Cursor, 100)
+	list, err := b.svc.ListThreads(ctx, params.Cursor, 100)
 	if err != nil {
 		return nil, nil, rpcErrorFrom(err)
 	}
