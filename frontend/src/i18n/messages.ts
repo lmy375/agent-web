@@ -244,7 +244,6 @@ export const messages = {
   "sys.perCore": ["Per-core usage", "各核心使用率"],
   "sys.cpuCore": ["Core {index}: {percent}%", "核心 {index}：{percent}%"],
   "sys.memory": ["Memory", "内存"],
-  "sys.memShort": ["MEM", "内存"],
   "sys.toggle": ["System monitor: CPU {cpu}, memory {mem}", "系统监控：CPU {cpu}，内存 {mem}"],
   "sys.memoryUsed": ["{used} of {total} used", "已使用 {used} / {total}"],
   "sys.available": ["{size} available", "可用 {size}"],

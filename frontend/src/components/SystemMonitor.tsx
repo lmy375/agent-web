@@ -1,4 +1,4 @@
-import { LoaderCircle, RefreshCw } from 'lucide-react'
+import { Cpu, LoaderCircle, MemoryStick, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { asDisplayError, type DisplayError } from '@/i18n/core'
@@ -132,7 +132,7 @@ export function SystemMonitor() {
   const summary = t('sys.toggle', { cpu: cpuText, mem: memoryText })
 
   return (
-    <div ref={root} className="absolute right-4 top-4 z-10 hidden sm:block md:right-7">
+    <div ref={root} className="relative z-10 hidden sm:inline-flex">
       <button
         type="button"
         onClick={() => {
@@ -145,12 +145,18 @@ export function SystemMonitor() {
         aria-label={summary}
         title={summary}
         className={cn(
-          'flex h-8 w-[9.75rem] items-center justify-between gap-2 rounded-lg border border-rule/80 bg-paper/95 px-2.5 text-xs text-ink-soft shadow-sm backdrop-blur transition-colors hover:bg-sunken hover:text-ink',
+          'flex h-8 items-center gap-2.5 rounded-lg border border-rule/80 bg-paper/95 px-2.5 text-xs text-ink-soft shadow-sm backdrop-blur transition-colors hover:bg-sunken hover:text-ink',
           open && 'bg-sunken text-ink',
         )}
       >
-        <span className="whitespace-nowrap">CPU <span className="font-mono tabular-nums text-ink">{cpuText}</span></span>
-        <span className="whitespace-nowrap">{t('sys.memShort')} <span className="font-mono tabular-nums text-ink">{memoryText}</span></span>
+        <span className="flex items-center gap-1 whitespace-nowrap">
+          <Cpu size={14} strokeWidth={1.7} aria-hidden="true" className="shrink-0 text-ink-faint" />
+          <span className="font-mono tabular-nums text-ink">{cpuText}</span>
+        </span>
+        <span className="flex items-center gap-1 whitespace-nowrap">
+          <MemoryStick size={14} strokeWidth={1.7} aria-hidden="true" className="shrink-0 text-ink-faint" />
+          <span className="font-mono tabular-nums text-ink">{memoryText}</span>
+        </span>
       </button>
 
       {open && (

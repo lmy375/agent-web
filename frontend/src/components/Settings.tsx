@@ -8,6 +8,7 @@ import { useWorkspace } from '@/store/workspace'
 import { usePanel } from '@/store/panel'
 import type { AgentDescriptor, ModelOption, SystemPromptMode, WorkspaceSettings } from '@/lib/protocol'
 import { AgentMark } from './AgentMark'
+import { SystemMonitor } from './SystemMonitor'
 import { PanelToggle } from './PanelToggle'
 import { Button } from './ui/button'
 import { Input, Picker, Textarea } from './ui/field'
@@ -85,16 +86,17 @@ function SettingsPage({ settings, sidebarOpen }: { settings: WorkspaceSettings; 
 
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-surface">
-      <header className={cn('flex h-16 shrink-0 items-center gap-3 px-5 sm:pr-[11.25rem] md:px-7 md:pr-48', !sidebarOpen && 'md:pl-16')}>
+      <header className={cn('flex h-16 shrink-0 items-center gap-3 px-5 md:px-7', !sidebarOpen && 'md:pl-16')}>
         <Link to={from} className="-ml-1 px-1 text-ink-faint hover:text-ink md:hidden" aria-label={t('backToThreads')}>
           <ArrowLeft size={19} />
         </Link>
         <h1 className="text-[15px] font-medium">{t('settings')}</h1>
         <div className="flex-1" />
         {problem && <span className="min-w-0 truncate text-xs text-failed">{formatError(problem)}</span>}
-        <PanelToggle />
         <Button variant="quiet" onClick={() => navigate(from)}>{t('cancel')}</Button>
         <Button variant="solid" disabled={busy || tooLong} onClick={() => void save()}>{t('save')}</Button>
+        <SystemMonitor />
+        <PanelToggle />
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-24 md:px-7">
