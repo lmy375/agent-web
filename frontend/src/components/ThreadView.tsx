@@ -63,7 +63,7 @@ export function ThreadView({ sidebarOpen }: { sidebarOpen: boolean }) {
 
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-surface">
-      <header className={cn('flex h-16 shrink-0 items-center gap-3 px-5 md:px-7', !sidebarOpen && 'md:pl-16')}>
+      <header className={cn('flex h-16 shrink-0 items-center gap-3 px-5 sm:pr-[11.25rem] md:px-7 md:pr-48', !sidebarOpen && 'md:pl-16')}>
         <Link to="/" className="-ml-1 px-1 text-ink-faint hover:text-ink md:hidden" aria-label={t('backToThreads')}>
           <ArrowLeft size={19} />
         </Link>

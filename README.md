@@ -60,12 +60,13 @@ works: the same transcript, the same permission card, the same composer.
 - Slash-command autocomplete and `@` file search, both from the server
 - Pick a working directory per thread: type a path, or browse the machine from
   the folder button beside it
-- A right-hand files, terminal, browser and system panel: the file tree is
-  rooted at the active thread's directory with upload, download, folder creation,
-  deletion and text editing, the PTY-backed shell runs over WebSocket with
-  resizing and restart, the iframe browser opens local HTML files, localhost
-  servers and public pages and explains when a site refuses framing, and the
-  system dashboard shows live OS, CPU, memory, disk and GPU information for the
+- A right-hand files, terminal and browser panel: the file tree is rooted at
+  the active thread's directory with upload, download, folder creation, deletion
+  and text editing, the PTY-backed shell runs over WebSocket with resizing and
+  restart, and the iframe browser opens local HTML files, localhost servers and
+  public pages and explains when a site refuses framing
+- A fixed system monitor in the top-right corner shows live CPU and memory
+  percentages; click it for OS, CPU, memory, disk and GPU information for the
   machine running the server
 - Idle harness processes are stopped and transparently resumed on the next prompt
 - Optional single-password login covering the REST API and the event streams

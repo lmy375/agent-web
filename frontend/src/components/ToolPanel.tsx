@@ -1,17 +1,17 @@
 import type { CSSProperties } from 'react'
-import { Files, Gauge, Globe, PanelRightClose, SquareTerminal } from 'lucide-react'
+import { Files, Globe, PanelRightClose, SquareTerminal } from 'lucide-react'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { PANEL_WIDTH, usePanel, type PanelTab } from '@/store/panel'
 import { BrowserView } from './BrowserView'
 import { FileBrowser } from './FileBrowser'
 import { SidebarResizer } from './SidebarResizer'
-import { SystemView } from './SystemView'
 import { TerminalView } from './TerminalView'
 import { Button } from './ui/button'
 
-/** The right-hand workspace panel: a file browser, a shell, an iframe browser
- *  and a live machine dashboard. */
+/** The right-hand workspace panel: a file browser, a shell and an iframe
+ *  browser, all rooted at the active thread's directory (or the workspace root
+ *  outside a thread). */
 export function ToolPanel({ root }: { root: string | null }) {
   const { t } = useI18n()
   const { open, tab, width, setTab, setOpen, setWidth, commitWidth } = usePanel()
@@ -20,7 +20,6 @@ export function ToolPanel({ root }: { root: string | null }) {
     { id: 'files', label: t('files'), icon: Files },
     { id: 'terminal', label: t('terminal'), icon: SquareTerminal },
     { id: 'browser', label: t('browser'), icon: Globe },
-    { id: 'system', label: t('system'), icon: Gauge },
   ]
 
   return (
@@ -60,9 +59,6 @@ export function ToolPanel({ root }: { root: string | null }) {
         </div>
         <div role="tabpanel" aria-label={t('browser')} className={cn('absolute inset-0', tab !== 'browser' && 'hidden')}>
           {root && <BrowserView key={root} root={root} />}
-        </div>
-        <div role="tabpanel" aria-label={t('system')} className={cn('absolute inset-0', tab !== 'system' && 'hidden')}>
-          <SystemView active={tab === 'system'} />
         </div>
       </div>
       <SidebarResizer

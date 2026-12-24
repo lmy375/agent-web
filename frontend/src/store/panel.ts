@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { storage } from '@/lib/utils'
 import { clampWidth, storedWidth, type ResizeMetrics } from '@/lib/width'
 
-export type PanelTab = 'files' | 'terminal' | 'browser' | 'system'
+export type PanelTab = 'files' | 'terminal' | 'browser'
 
 export const PANEL_WIDTH: ResizeMetrics = { min: 300, max: 760, default: 400, step: 16 }
 
@@ -15,7 +15,7 @@ const keys = {
 
 function storedTab(): PanelTab {
   const saved = storage.get(keys.tab)
-  return saved === 'terminal' || saved === 'browser' || saved === 'system' ? saved : 'files'
+  return saved === 'terminal' || saved === 'browser' ? saved : 'files'
 }
 
 interface PanelState {
