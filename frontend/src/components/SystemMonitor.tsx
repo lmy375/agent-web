@@ -6,7 +6,7 @@ import { useI18n } from '@/i18n'
 import { api } from '@/lib/api'
 import type { SystemInfo } from '@/lib/protocol'
 import { useEscape } from '@/lib/useEscape'
-import { cn } from '@/lib/utils'
+import { cn, shortenPath } from '@/lib/utils'
 import { InlineError } from './InlineError'
 import { Button } from './ui/button'
 
@@ -257,7 +257,7 @@ export function SystemMonitor() {
                       <div key={disk.mount} className="space-y-1.5">
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
-                            <div className="truncate font-mono text-[12px]" title={disk.mount}>{disk.mount}</div>
+                            <div className="truncate font-mono text-[12px]" title={disk.mount}>{shortenPath(disk.mount, 34)}</div>
                             <div className="truncate text-[11px] text-ink-faint" title={disk.device}>
                               {disk.device} · {disk.filesystem}
                             </div>

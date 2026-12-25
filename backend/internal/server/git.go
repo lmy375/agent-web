@@ -1,11 +1,9 @@
 package server
 
 import (
-	"errors"
 	"net/http"
-	"os/exec"
-	"strings"
 
+	"github.com/lmy375/agent-web/agent-one/chat"
 	"github.com/lmy375/agent-web/agent-one/protocol"
 )
 
@@ -21,15 +19,10 @@ func (s *Server) gitBranch(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	out, err := exec.CommandContext(r.Context(), "git", "-C", path, "symbolic-ref", "--short", "-q", "HEAD").Output()
+	branch, err := chat.BranchAt(r.Context(), path)
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) || errors.Is(err, exec.ErrNotFound) {
-			writeJSON(w, http.StatusOK, gitInfo{})
-			return
-		}
 		protocol.WriteError(w, protocol.Errorf(protocol.CodeInternal, "git branch: %v", err))
 		return
 	}
-	writeJSON(w, http.StatusOK, gitInfo{Branch: strings.TrimSpace(string(out))})
+	writeJSON(w, http.StatusOK, gitInfo{Branch: branch})
 }

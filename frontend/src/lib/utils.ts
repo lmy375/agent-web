@@ -46,14 +46,54 @@ export function baseName(path: string): string {
   return trimmed.slice(trimmed.lastIndexOf('/') + 1) || '/'
 }
 
-/** Keep the trailing segments of a path that fits `max` characters, replacing
- *  the leading segments with `...`. */
+/** Keep the leading directory and fill the remaining width from the tail,
+ *  e.g. `/xxx/1/2/3/4/5/6/7` -> `/xxx/.../5/6/7`. */
 export function shortenPath(path: string, max = 24): string {
-  if (path.length <= max) return path
-  if (max <= 3) return '...'
-  const tail = path.slice(path.length - (max - 3))
-  const slash = tail.indexOf('/')
-  return '...' + (slash >= 0 && slash < tail.length - 1 ? tail.slice(slash) : tail)
+  return fitPath(path, max, (value) => value.length)
+}
+
+/** Pixel-width version of `shortenPath`, for layouts that know their width. */
+export function shortenPathByWidth(path: string, width: number, measure: (value: string) => number): string {
+  return fitPath(path, width, measure)
+}
+
+function fitPath(path: string, limit: number, measure: (value: string) => number): string {
+  const clean = path.length > 1 ? path.replace(/\/+$/, '') : path
+  if (measure(clean) <= limit) return clean
+  const ellipsis = '...'
+  if (measure(ellipsis) >= limit) return ellipsis
+  const segments = clean.split('/').filter(Boolean)
+  const head = segments[0]
+  if (!head) return clean
+  const root = clean.startsWith('/') ? `/${head}` : head
+  const rest = segments.slice(1)
+  const middle = `${root}/${ellipsis}`
+  const truncatedTail = () => {
+    let suffix = ''
+    for (let i = clean.length - 1; i >= 0; i -= 1) {
+      const next = clean[i] + suffix
+      if (measure(`${ellipsis}${next}`) > limit) break
+      suffix = next
+    }
+    return `${ellipsis}${suffix}`
+  }
+  if (!rest.length || measure(middle) > limit) return truncatedTail()
+  const prefix = `${middle}/`
+  const tail: string[] = []
+  for (let i = rest.length - 1; i >= 0; i -= 1) {
+    const next = [rest[i], ...tail].join('/')
+    if (measure(`${prefix}${next}`) > limit) break
+    tail.unshift(rest[i])
+  }
+  if (tail.length) return `${prefix}${tail.join('/')}`
+  const last = rest[rest.length - 1]
+  let suffix = ''
+  for (let i = last.length - 1; i >= 0; i -= 1) {
+    const next = last[i] + suffix
+    if (measure(`${prefix}${next}`) > limit) break
+    suffix = next
+  }
+  return `${prefix}${suffix}`
 }
 
 /** `/Users/me/code` -> `~/code`, so paths stay readable in a narrow sidebar. */

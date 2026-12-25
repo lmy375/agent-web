@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
@@ -32,10 +33,17 @@ import (
 // only mint one when the first turn starts, and a cold thread still has to have
 // a stable id to appear in the directory.
 type ThreadRecord struct {
-	ThreadID  string                 `gorm:"primaryKey;index:threads_keyset,priority:2,sort:desc"`
-	AgentKind protocol.AgentKind     `gorm:"not null"`
-	NativeID  string                 `gorm:"not null"`
-	Cwd       string                 `gorm:"not null"`
+	ThreadID  string             `gorm:"primaryKey;index:threads_keyset,priority:2,sort:desc"`
+	AgentKind protocol.AgentKind `gorm:"not null"`
+	NativeID  string             `gorm:"not null"`
+	Cwd       string             `gorm:"not null"`
+	// Directory and Worktree are the sidebar index: Directory names the
+	// top-level working directory, Worktree the checkout inside it and Branch
+	// that checkout's branch. They are refreshed from the harness session files
+	// by SyncIndex; the transcript itself never enters this database.
+	Directory string                 `gorm:"not null;default:'';index:threads_directory,priority:1"`
+	Worktree  string                 `gorm:"not null;default:'';index:threads_directory,priority:2"`
+	Branch    string                 `gorm:"not null;default:''"`
 	Title     *string                // NULL until the owner names the thread
 	Options   protocol.ThreadOptions `gorm:"serializer:json;not null"`
 	// SystemPrompt is the workspace prompt as it stood when this thread was
@@ -47,7 +55,7 @@ type ThreadRecord struct {
 	// back as the zero value, which is no prompt.
 	SystemPrompt protocol.SystemPrompt `gorm:"serializer:json"`
 	CreatedAt    time.Time             `gorm:"not null"`
-	UpdatedAt    time.Time             `gorm:"not null;index:threads_keyset,priority:1,sort:desc"`
+	UpdatedAt    time.Time             `gorm:"not null;index:threads_keyset,priority:1,sort:desc;index:threads_directory,priority:3,sort:desc"`
 }
 
 func (ThreadRecord) TableName() string { return "threads" }
@@ -55,10 +63,11 @@ func (ThreadRecord) TableName() string { return "threads" }
 // settingsRow is the one row of workspace settings. Its id is pinned to 1, so
 // a save replaces the row rather than growing the table.
 type settingsRow struct {
-	ID           uint                  `gorm:"primaryKey"`
-	Locale       protocol.Locale       `gorm:"not null"`
-	SystemPrompt protocol.SystemPrompt `gorm:"serializer:json;not null"`
-	Model        protocol.ModelConfig  `gorm:"serializer:json"`
+	ID                     uint                  `gorm:"primaryKey"`
+	Locale                 protocol.Locale       `gorm:"not null"`
+	SystemPrompt           protocol.SystemPrompt `gorm:"serializer:json;not null"`
+	Model                  protocol.ModelConfig  `gorm:"serializer:json"`
+	ShowDeletedDirectories bool                  `gorm:"not null;default:false"`
 }
 
 func (settingsRow) TableName() string { return "settings" }
@@ -116,6 +125,11 @@ func NewRegistry(path string) (*Registry, error) {
 	// struct above. It only ever adds tables, columns and indexes, so a binary
 	// rolled back still reads the database a newer one left behind.
 	if err := db.AutoMigrate(&ThreadRecord{}, &settingsRow{}); err != nil {
+		return nil, err
+	}
+	// Rows written before the directory index existed still name their cwd; a
+	// cheap fallback keeps them visible until the owner refreshes the index.
+	if err := db.Model(&ThreadRecord{}).Where("directory = ''").UpdateColumn("directory", gorm.Expr("cwd")).Error; err != nil {
 		return nil, err
 	}
 	// SQLite creates its files 0644. The records name every directory their
@@ -293,7 +307,10 @@ func (r *Registry) publishRow(rec ThreadRecord) {
 	publish := r.publish
 	r.mu.Unlock()
 	if publish != nil {
-		publish(protocol.ThreadUpdated(r.Summary(rec)))
+		summary := r.Summary(rec)
+		summary.DirectoryMissing = directoryMissing(summary.Directory)
+		summary.WorktreeMissing = summary.Worktree != "" && directoryMissing(summary.Worktree)
+		publish(protocol.ThreadUpdated(summary))
 	}
 }
 
@@ -307,11 +324,18 @@ func (r *Registry) Summary(rec ThreadRecord) protocol.ThreadSummary {
 	if runState != nil {
 		state = runState(rec)
 	}
+	directory := rec.Directory
+	if directory == "" {
+		directory = rec.Cwd
+	}
 	return protocol.ThreadSummary{
 		ThreadID:  rec.ThreadID,
 		AgentKind: rec.AgentKind,
 		Title:     rec.Title,
 		Cwd:       rec.Cwd,
+		Directory: directory,
+		Worktree:  rec.Worktree,
+		Branch:    rec.Branch,
 		UpdatedAt: rec.UpdatedAt,
 		RunState:  state,
 		Options:   rec.Options,
@@ -328,6 +352,210 @@ func (r *Registry) All() ([]ThreadRecord, error) {
 	return records, nil
 }
 
+// ApplySync writes one synchronization pass: records are upserted with all
+// indexed fields replaced, and rows that vanished from an authoritative harness
+// listing are removed. Publishing is left to the caller because a sync changes
+// the whole directory at once and the client reloads it after the call.
+func (r *Registry) ApplySync(records []ThreadRecord, removeIDs []string) error {
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		if len(removeIDs) > 0 {
+			if err := tx.Where("thread_id IN ?", removeIDs).Delete(&ThreadRecord{}).Error; err != nil {
+				return err
+			}
+		}
+		if len(records) > 0 {
+			updateColumns := []string{"agent_kind", "native_id", "cwd", "directory", "worktree", "branch", "title", "options", "system_prompt", "created_at", "updated_at"}
+			if err := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "thread_id"}},
+				DoUpdates: clause.AssignmentColumns(updateColumns),
+			}).CreateInBatches(&records, 100).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return protocol.Errorf(protocol.CodeInternal, "cannot update thread index: %v", err)
+	}
+	return nil
+}
+
+// DirectoryPage returns one page of working-directory summaries ordered by
+// their latest thread activity, then by path descending for a stable cursor.
+// Missing working directories and deleted worktrees are dropped before paging
+// unless includeMissing is set.
+func (r *Registry) DirectoryPage(cursor string, limit int, includeMissing bool) (protocol.DirectoryList, error) {
+	var keyset *protocol.DirectoryKeyset
+	if cursor != "" {
+		parsed, err := protocol.ParseDirectoryKeyset(cursor)
+		if err != nil {
+			return protocol.DirectoryList{}, err
+		}
+		keyset = &parsed
+	}
+	records, err := r.All()
+	if err != nil {
+		return protocol.DirectoryList{}, err
+	}
+	missing := map[string]bool{}
+	isMissing := func(path string) bool {
+		if path == "" {
+			return false
+		}
+		value, ok := missing[path]
+		if !ok {
+			value = directoryMissing(path)
+			missing[path] = value
+		}
+		return value
+	}
+	type group struct {
+		latest   time.Time
+		threads  int
+		worktree map[string]bool
+	}
+	groups := map[string]*group{}
+	for _, rec := range records {
+		directory := rec.Directory
+		if directory == "" {
+			directory = rec.Cwd
+		}
+		if !includeMissing && isMissing(directory) {
+			continue
+		}
+		if !includeMissing && rec.Worktree != "" && isMissing(rec.Worktree) {
+			continue
+		}
+		item := groups[directory]
+		if item == nil {
+			item = &group{worktree: map[string]bool{}}
+			groups[directory] = item
+		}
+		item.threads++
+		if rec.UpdatedAt.After(item.latest) {
+			item.latest = rec.UpdatedAt
+		}
+		if rec.Worktree != "" {
+			item.worktree[rec.Worktree] = true
+		}
+	}
+	rows := make([]protocol.DirectorySummary, 0, len(groups))
+	for directory, item := range groups {
+		rows = append(rows, protocol.DirectorySummary{
+			Path:          directory,
+			UpdatedAt:     item.latest,
+			ThreadCount:   item.threads,
+			WorktreeCount: len(item.worktree),
+			Missing:       isMissing(directory),
+		})
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if !rows[i].UpdatedAt.Equal(rows[j].UpdatedAt) {
+			return rows[i].UpdatedAt.After(rows[j].UpdatedAt)
+		}
+		return rows[i].Path > rows[j].Path
+	})
+	if keyset != nil {
+		kept := rows[:0]
+		for _, row := range rows {
+			if row.UpdatedAt.Before(keyset.UpdatedAt) ||
+				(row.UpdatedAt.Equal(keyset.UpdatedAt) && row.Path < keyset.Path) {
+				kept = append(kept, row)
+			}
+		}
+		rows = kept
+	}
+	list := protocol.DirectoryList{Directories: []protocol.DirectorySummary{}}
+	if len(rows) > limit {
+		rows = rows[:limit]
+		next := (protocol.DirectoryKeyset{UpdatedAt: rows[limit-1].UpdatedAt, Path: rows[limit-1].Path}).Encode()
+		list.NextCursor = &next
+	}
+	list.Directories = rows
+	return list, nil
+}
+
+// Worktrees returns the worktree groups inside one indexed working directory.
+// Non-git directories have no worktree rows; the client then reads their
+// threads directly under the directory.
+func (r *Registry) Worktrees(directory string, includeMissing bool) (protocol.WorktreeList, error) {
+	if !includeMissing && directoryMissing(directory) {
+		return protocol.WorktreeList{Worktrees: []protocol.WorktreeSummary{}}, nil
+	}
+	var records []ThreadRecord
+	err := r.db.Where("directory = ? OR (directory = '' AND cwd = ?)", directory, directory).
+		Order("updated_at DESC, thread_id DESC").Find(&records).Error
+	if err != nil {
+		return protocol.WorktreeList{}, protocol.Errorf(protocol.CodeInternal, "cannot list worktrees: %v", err)
+	}
+	type group struct {
+		updated time.Time
+		threads int
+		branch  string
+	}
+	groups := map[string]*group{}
+	for _, rec := range records {
+		if rec.Worktree == "" {
+			continue
+		}
+		if !includeMissing && directoryMissing(rec.Worktree) {
+			continue
+		}
+		item := groups[rec.Worktree]
+		if item == nil {
+			item = &group{}
+			groups[rec.Worktree] = item
+		}
+		item.threads++
+		if item.updated.IsZero() || rec.UpdatedAt.After(item.updated) {
+			item.updated = rec.UpdatedAt
+			item.branch = rec.Branch
+		}
+	}
+	rows := make([]protocol.WorktreeSummary, 0, len(groups))
+	for path, item := range groups {
+		rows = append(rows, protocol.WorktreeSummary{
+			Path:        path,
+			Branch:      item.branch,
+			Main:        path == directory,
+			UpdatedAt:   item.updated,
+			ThreadCount: item.threads,
+			Missing:     directoryMissing(path),
+		})
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].Main != rows[j].Main {
+			return rows[i].Main
+		}
+		if !rows[i].UpdatedAt.Equal(rows[j].UpdatedAt) {
+			return rows[i].UpdatedAt.After(rows[j].UpdatedAt)
+		}
+		return rows[i].Path > rows[j].Path
+	})
+	return protocol.WorktreeList{Worktrees: rows}, nil
+}
+
+// IndexThreads reads one leaf of the directory tree from the database index:
+// every thread under one working directory and one worktree layer. An empty
+// worktree selects the direct, non-git threads of the directory.
+func (r *Registry) IndexThreads(directory, worktree string) ([]protocol.ThreadSummary, error) {
+	query := r.db.Where("directory = ? OR (directory = '' AND cwd = ?)", directory, directory)
+	if worktree == "" {
+		query = query.Where("worktree = ''")
+	} else {
+		query = query.Where("worktree = ?", worktree)
+	}
+	var records []ThreadRecord
+	if err := query.Order("updated_at DESC, thread_id DESC").Find(&records).Error; err != nil {
+		return nil, protocol.Errorf(protocol.CodeInternal, "cannot list indexed threads: %v", err)
+	}
+	rows := make([]protocol.ThreadSummary, 0, len(records))
+	for _, rec := range records {
+		rows = append(rows, r.Summary(rec))
+	}
+	return rows, nil
+}
+
 // Settings reads the workspace settings. An install where nothing has been
 // saved yet has no row, which is the defaults rather than a failure.
 func (r *Registry) Settings() (protocol.WorkspaceSettings, error) {
@@ -338,11 +566,22 @@ func (r *Registry) Settings() (protocol.WorkspaceSettings, error) {
 		}
 		return protocol.WorkspaceSettings{}, err
 	}
-	return protocol.WorkspaceSettings{Locale: row.Locale, SystemPrompt: row.SystemPrompt, Model: row.Model}, nil
+	return protocol.WorkspaceSettings{
+		Locale:                 row.Locale,
+		SystemPrompt:           row.SystemPrompt,
+		Model:                  row.Model,
+		ShowDeletedDirectories: row.ShowDeletedDirectories,
+	}, nil
 }
 
 // SaveSettings replaces the single row. The caller has already validated it.
 func (r *Registry) SaveSettings(settings protocol.WorkspaceSettings) error {
-	row := settingsRow{ID: settingsRowID, Locale: settings.Locale, SystemPrompt: settings.SystemPrompt, Model: settings.Model}
+	row := settingsRow{
+		ID:                     settingsRowID,
+		Locale:                 settings.Locale,
+		SystemPrompt:           settings.SystemPrompt,
+		Model:                  settings.Model,
+		ShowDeletedDirectories: settings.ShowDeletedDirectories,
+	}
 	return r.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
 }

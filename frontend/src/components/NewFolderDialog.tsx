@@ -5,6 +5,7 @@ import { useAction } from '@/lib/useAction'
 import { useEscape } from '@/lib/useEscape'
 import { Button } from './ui/button'
 import { Input } from './ui/field'
+import { PathText } from './PathText'
 
 function joinPath(dir: string, name: string): string {
   return dir.endsWith('/') ? dir + name : `${dir}/${name}`
@@ -36,7 +37,7 @@ export function NewFolderDialog({ dir, onClose, onCreated }: { dir: string; onCl
         onClick={(event) => event.stopPropagation()}
       >
         <h2 className="text-[16px] font-semibold tracking-tight">{t('newFolder')}</h2>
-        <p className="mt-1 truncate font-mono text-[11px] text-ink-faint" title={dir}>{dir}</p>
+        <PathText path={dir} className="mt-1 block truncate font-mono text-[11px] text-ink-faint" />
         <Input
           autoFocus
           aria-label={t('newFolderName')}

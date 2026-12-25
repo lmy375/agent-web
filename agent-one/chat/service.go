@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -76,6 +77,8 @@ type Service struct {
 
 	nativeMu    sync.Mutex
 	nativeCache map[protocol.AgentKind]cachedNative
+
+	syncMu sync.Mutex
 }
 
 type cachedNative struct {
@@ -166,11 +169,19 @@ func (s *Service) materialize(ctx context.Context, threadID string) (Backend, Th
 		if updatedAt.IsZero() {
 			updatedAt = createdAt
 		}
+		cwd := filepath.Clean(session.Cwd)
+		workspace := inspectWorkspace(ctx, cwd)
+		if workspace.Directory == "" {
+			workspace.Directory = cwd
+		}
 		rec := ThreadRecord{
 			ThreadID:  threadID,
 			AgentKind: backend.Kind(),
 			NativeID:  session.NativeID,
-			Cwd:       session.Cwd,
+			Cwd:       cwd,
+			Directory: workspace.Directory,
+			Worktree:  workspace.Worktree,
+			Branch:    workspace.Branch,
 			Title:     session.Title,
 			CreatedAt: createdAt,
 			UpdatedAt: updatedAt,
@@ -367,6 +378,265 @@ func (s *Service) ListThreads(ctx context.Context, cursor string, limit int) (pr
 	return list, nil
 }
 
+// SyncIndex rescans every harness's session files and writes the directory
+// index into SQLite. One unreadable backend is skipped rather than aborting the
+// rest; rows of a backend that is unavailable or failed to list are kept, so a
+// transient failure never erases the sidebar.
+func (s *Service) SyncIndex(ctx context.Context) (protocol.SyncResult, error) {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+
+	existing, err := s.registry.All()
+	if err != nil {
+		return protocol.SyncResult{}, err
+	}
+	final := make(map[string]ThreadRecord, len(existing))
+	byNative := map[protocol.AgentKind]map[string]string{}
+	for _, rec := range existing {
+		if rec.Cwd != "" {
+			rec.Cwd = filepath.Clean(rec.Cwd)
+		}
+		final[rec.ThreadID] = rec
+		if rec.NativeID != "" {
+			if byNative[rec.AgentKind] == nil {
+				byNative[rec.AgentKind] = map[string]string{}
+			}
+			byNative[rec.AgentKind][rec.NativeID] = rec.ThreadID
+		}
+	}
+
+	type scan struct {
+		backend       Backend
+		sessions      []NativeSession
+		err           error
+		authoritative bool
+	}
+	backends := s.sortedBackends()
+	scans := make([]scan, len(backends))
+	var wg sync.WaitGroup
+	for i, backend := range backends {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sessions, scanErr := backend.NativeSessions(ctx)
+			item := scan{backend: backend, sessions: sessions, err: scanErr}
+			if scanErr == nil {
+				item.authoritative = backend.RuntimeInfo(ctx).UnavailableReason == nil
+			}
+			scans[i] = item
+		}()
+	}
+	wg.Wait()
+
+	s.nativeMu.Lock()
+	for _, item := range scans {
+		if item.err == nil {
+			s.nativeCache[item.backend.Kind()] = cachedNative{fetched: time.Now(), sessions: item.sessions}
+		}
+	}
+	s.nativeMu.Unlock()
+
+	matched := map[string]bool{}
+	now := time.Now().UTC()
+	for _, item := range scans {
+		if item.err != nil {
+			log.Printf("agent-web: cannot sync %s sessions: %v", item.backend.Kind(), item.err)
+			continue
+		}
+		kind := item.backend.Kind()
+		for _, session := range item.sessions {
+			if session.ThreadID == "" || session.NativeID == "" || session.Cwd == "" {
+				continue
+			}
+			if rec, ok := final[session.ThreadID]; ok {
+				matched[rec.ThreadID] = true
+				mergeIndexedSession(&rec, session)
+				final[rec.ThreadID] = rec
+				if byNative[kind] == nil {
+					byNative[kind] = map[string]string{}
+				}
+				byNative[kind][session.NativeID] = rec.ThreadID
+				continue
+			}
+			if threadID, ok := byNative[kind][session.NativeID]; ok {
+				if rec, ok := final[threadID]; ok {
+					matched[rec.ThreadID] = true
+					mergeIndexedSession(&rec, session)
+					final[rec.ThreadID] = rec
+					continue
+				}
+			}
+			createdAt := session.CreatedAt
+			if createdAt.IsZero() {
+				createdAt = session.UpdatedAt
+			}
+			if createdAt.IsZero() {
+				createdAt = now
+			}
+			updatedAt := session.UpdatedAt
+			if updatedAt.IsZero() {
+				updatedAt = createdAt
+			}
+			rec := ThreadRecord{
+				ThreadID:  session.ThreadID,
+				AgentKind: kind,
+				NativeID:  session.NativeID,
+				Cwd:       filepath.Clean(session.Cwd),
+				Title:     session.Title,
+				CreatedAt: createdAt,
+				UpdatedAt: updatedAt,
+			}
+			final[rec.ThreadID] = rec
+			matched[rec.ThreadID] = true
+			if byNative[kind] == nil {
+				byNative[kind] = map[string]string{}
+			}
+			byNative[kind][session.NativeID] = rec.ThreadID
+		}
+	}
+
+	var removeIDs []string
+	for _, item := range scans {
+		if item.err != nil || !item.authoritative {
+			continue
+		}
+		kind := item.backend.Kind()
+		for _, rec := range existing {
+			if rec.AgentKind != kind || rec.NativeID == "" || matched[rec.ThreadID] {
+				continue
+			}
+			removeIDs = append(removeIDs, rec.ThreadID)
+			delete(final, rec.ThreadID)
+		}
+	}
+
+	cwdSet := map[string]bool{}
+	for _, rec := range final {
+		if rec.Cwd != "" {
+			cwdSet[rec.Cwd] = true
+		}
+	}
+	cwds := make([]string, 0, len(cwdSet))
+	for cwd := range cwdSet {
+		cwds = append(cwds, cwd)
+	}
+	sort.Strings(cwds)
+	workspaces := resolveWorkspaces(ctx, cwds)
+
+	records := make([]ThreadRecord, 0, len(final))
+	directories := map[string]bool{}
+	for _, rec := range final {
+		info := workspaces[rec.Cwd]
+		rec.Directory = info.Directory
+		rec.Worktree = info.Worktree
+		rec.Branch = info.Branch
+		if rec.Directory == "" {
+			rec.Directory = rec.Cwd
+		}
+		records = append(records, rec)
+		directories[rec.Directory] = true
+	}
+	sort.Slice(records, func(i, j int) bool { return records[i].ThreadID < records[j].ThreadID })
+	if err := s.registry.ApplySync(records, removeIDs); err != nil {
+		return protocol.SyncResult{}, err
+	}
+	return protocol.SyncResult{Threads: len(records), Directories: len(directories)}, nil
+}
+
+func mergeIndexedSession(rec *ThreadRecord, session NativeSession) {
+	if rec.NativeID == "" {
+		rec.NativeID = session.NativeID
+	}
+	if session.Cwd != "" {
+		rec.Cwd = filepath.Clean(session.Cwd)
+	}
+	if rec.Title == nil && session.Title != nil {
+		title := *session.Title
+		rec.Title = &title
+	}
+	if rec.CreatedAt.IsZero() && !session.CreatedAt.IsZero() {
+		rec.CreatedAt = session.CreatedAt
+	}
+	if session.UpdatedAt.After(rec.UpdatedAt) {
+		rec.UpdatedAt = session.UpdatedAt
+	}
+}
+
+// ListDirectories reads the first sidebar layer from the database index.
+func (s *Service) ListDirectories(cursor string, limit int) (protocol.DirectoryList, error) {
+	settings, err := s.Settings()
+	if err != nil {
+		return protocol.DirectoryList{}, err
+	}
+	return s.registry.DirectoryPage(cursor, limit, settings.ShowDeletedDirectories)
+}
+
+// ListWorktrees reads the worktree layer under one indexed directory.
+func (s *Service) ListWorktrees(directory string) (protocol.WorktreeList, error) {
+	settings, err := s.Settings()
+	if err != nil {
+		return protocol.WorktreeList{}, err
+	}
+	return s.registry.Worktrees(directory, settings.ShowDeletedDirectories)
+}
+
+// ListIndexedThreads reads the conversation layer under one directory and
+// worktree, using only the database index; transcripts stay with the harness.
+func (s *Service) ListIndexedThreads(directory, worktree string) (protocol.ThreadList, error) {
+	settings, err := s.Settings()
+	if err != nil {
+		return protocol.ThreadList{}, err
+	}
+	if !settings.ShowDeletedDirectories &&
+		(directoryMissing(directory) || (worktree != "" && directoryMissing(worktree))) {
+		return protocol.ThreadList{Threads: []protocol.ThreadSummary{}}, nil
+	}
+	threads, err := s.registry.IndexThreads(directory, worktree)
+	if err != nil {
+		return protocol.ThreadList{}, err
+	}
+	return protocol.ThreadList{Threads: threads}, nil
+}
+
+// ListWaitingThreads reads indexed threads whose live run state is waiting for
+// the owner, so the sidebar can surface them without loading every leaf.
+func (s *Service) ListWaitingThreads() (protocol.ThreadList, error) {
+	settings, err := s.Settings()
+	if err != nil {
+		return protocol.ThreadList{}, err
+	}
+	records, err := s.registry.All()
+	if err != nil {
+		return protocol.ThreadList{}, err
+	}
+	missing := map[string]bool{}
+	isMissing := func(path string) bool {
+		if path == "" {
+			return false
+		}
+		value, ok := missing[path]
+		if !ok {
+			value = directoryMissing(path)
+			missing[path] = value
+		}
+		return value
+	}
+	threads := []protocol.ThreadSummary{}
+	for _, rec := range records {
+		summary := s.registry.Summary(rec)
+		if summary.RunState != protocol.StateWaitingInput {
+			continue
+		}
+		summary.DirectoryMissing = isMissing(summary.Directory)
+		summary.WorktreeMissing = summary.Worktree != "" && isMissing(summary.Worktree)
+		if !settings.ShowDeletedDirectories && (summary.DirectoryMissing || summary.WorktreeMissing) {
+			continue
+		}
+		threads = append(threads, summary)
+	}
+	return protocol.ThreadList{Threads: threads}, nil
+}
+
 func (s *Service) CreateThread(ctx context.Context, req protocol.CreateThreadRequest) (protocol.ThreadSummary, error) {
 	backend, ok := s.backends[req.AgentKind]
 	if !ok {
@@ -393,10 +663,17 @@ func (s *Service) CreateThread(ctx context.Context, req protocol.CreateThreadReq
 		cwd = validated
 	}
 	now := time.Now().UTC()
+	workspace := inspectWorkspace(ctx, cwd)
+	if workspace.Directory == "" {
+		workspace.Directory = cwd
+	}
 	rec := ThreadRecord{
 		ThreadID:  string(req.AgentKind) + ":" + protocol.NewID(),
 		AgentKind: req.AgentKind,
 		Cwd:       cwd,
+		Directory: workspace.Directory,
+		Worktree:  workspace.Worktree,
+		Branch:    workspace.Branch,
 		Options:   runtime.Defaults.Merge(req.Options),
 		// The workspace prompt is read once, here, and kept on the row: it is
 		// what makes an edit reach the threads started after it and leave the

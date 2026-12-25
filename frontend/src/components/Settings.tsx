@@ -107,6 +107,23 @@ function SettingsPage({ settings, sidebarOpen }: { settings: WorkspaceSettings; 
             />
           </Row>
 
+          <Row title={t('deletedDirectories')}>
+            <div className="flex items-center justify-between gap-4">
+              <span className="flex items-center gap-1.5 text-[13px] font-medium text-ink">
+                {t('showDeletedDirectories')}
+                <HelpTip>
+                  <span className="mb-1.5 block font-medium text-ink">{t('howItWorks')}</span>
+                  <p className="text-ink-soft">{t('showDeletedDirectoriesHint')}</p>
+                </HelpTip>
+              </span>
+              <Toggle
+                checked={draft.show_deleted_directories}
+                label={t('showDeletedDirectories')}
+                onChange={() => setDraft((d) => ({ ...d, show_deleted_directories: !d.show_deleted_directories }))}
+              />
+            </div>
+          </Row>
+
           <Row
             title={t('systemPrompt')}
             help={
@@ -159,25 +176,11 @@ function SettingsPage({ settings, sidebarOpen }: { settings: WorkspaceSettings; 
                   <p className="text-ink-soft">{t('modelConfigNote')}</p>
                 </HelpTip>
               </span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={draft.model.enabled}
-                aria-label={t('useCustomModel')}
-                onClick={() => setDraft((d) => ({ ...d, model: { ...d.model, enabled: !d.model.enabled } }))}
-                className={cn(
-                  'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors',
-                  draft.model.enabled ? 'bg-running' : 'bg-rule',
-                )}
-              >
-                <span
-                  aria-hidden
-                  className={cn(
-                    'inline-block size-[18px] rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.24)] transition-transform',
-                    draft.model.enabled ? 'translate-x-[23px]' : 'translate-x-[3px]',
-                  )}
-                />
-              </button>
+              <Toggle
+                checked={draft.model.enabled}
+                label={t('useCustomModel')}
+                onChange={() => setDraft((d) => ({ ...d, model: { ...d.model, enabled: !d.model.enabled } }))}
+              />
             </div>
 
             {draft.model.enabled && (
@@ -288,6 +291,30 @@ function SettingsPage({ settings, sidebarOpen }: { settings: WorkspaceSettings; 
         </div>
       </div>
     </main>
+  )
+}
+
+function Toggle({ checked, label, onChange }: { checked: boolean; label: string; onChange: () => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={onChange}
+      className={cn(
+        'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors',
+        checked ? 'bg-running' : 'bg-rule',
+      )}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          'inline-block size-[18px] rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.24)] transition-transform',
+          checked ? 'translate-x-[23px]' : 'translate-x-[3px]',
+        )}
+      />
+    </button>
   )
 }
 

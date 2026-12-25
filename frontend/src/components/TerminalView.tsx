@@ -8,6 +8,7 @@ import { cn, homeRelative } from '@/lib/utils'
 import { useWorkspace } from '@/store/workspace'
 import { usePanel } from '@/store/panel'
 import { Button } from './ui/button'
+import { PathText } from './PathText'
 
 type Status = 'connecting' | 'running' | 'exited' | 'disconnected'
 
@@ -222,9 +223,7 @@ export function TerminalView({ root, active }: { root: string; active: boolean }
             status === 'exited' && 'bg-ink-faint',
           )}
         />
-        <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-faint" title={root}>
-          {homeRelative(root, home)}
-        </span>
+        <PathText path={homeRelative(root, home)} title={root} className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-faint" />
         <span className="shrink-0 text-[11px] text-ink-faint">{statusLabel}</span>
         <Button size="icon" variant="quiet" className="h-7 w-7" onClick={restart} title={t('restartTerminal')} aria-label={t('restartTerminal')}>
           <RotateCw size={13} />

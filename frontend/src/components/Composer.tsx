@@ -11,7 +11,7 @@ import { useWorkspace } from '@/store/workspace'
 import { Button } from './ui/button'
 import { Picker } from './ui/field'
 import { modelChoices, settingValue } from '@/lib/descriptors'
-import { cn, displayGroup, homeRelative } from '@/lib/utils'
+import { cn, displayGroup, homeRelative, shortenPath } from '@/lib/utils'
 
 interface ComposerProps {
   thread: ThreadSummary
@@ -201,7 +201,7 @@ export function Composer({ thread, descriptor, busy, onPrompt, onSteer, onInterr
           </span>
           <span className="flex min-w-0 max-w-[24rem] items-center gap-1.5 rounded-full bg-running/[0.08] px-2.5 py-1.5 text-xs text-running" title={thread.cwd}>
             <FolderOpen size={13} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
-            <span className="truncate font-mono">{homeRelative(thread.cwd, home)}</span>
+            <span className="truncate font-mono">{shortenPath(homeRelative(thread.cwd, home), 40)}</span>
           </span>
           {branch && (
             <span className="flex max-w-[12rem] min-w-0 items-center gap-1.5 rounded-full bg-paper px-2.5 py-1.5 text-xs text-ink-soft" title={branch}>

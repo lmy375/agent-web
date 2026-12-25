@@ -7,6 +7,7 @@ import { AgentMark } from '@/components/AgentMark'
 import { useEffect, useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useMatch, useNavigate } from 'react-router-dom'
 import { useWorkspace } from '@/store/workspace'
+import { useThread } from '@/store/thread'
 import { Sidebar } from '@/components/Sidebar'
 import { ThreadView } from '@/components/ThreadView'
 import { Settings } from '@/components/Settings'
@@ -72,7 +73,8 @@ function Workspace() {
  *  address of its own -- a thread, or the settings page. */
 function Panes() {
   const { t } = useI18n()
-  const { threads, config } = useWorkspace()
+  const { config } = useWorkspace()
+  const openThreadCwd = useThread((s) => s.summary?.cwd ?? null)
   const location = useLocation()
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const threadID = useMatch('/t/:id')?.params.id
@@ -83,7 +85,7 @@ function Panes() {
   const newCwd = onNew ? new URLSearchParams(location.search).get('cwd') : null
   // The file browser, terminal and browser follow the open thread's directory;
   // outside a thread they fall back to the workspace root.
-  const panelRoot = threads.find((thread) => thread.thread_id === threadID)?.cwd ?? newCwd ?? config?.root_dir ?? null
+  const panelRoot = openThreadCwd ?? newCwd ?? config?.root_dir ?? null
   return (
     <div className="flex h-full bg-surface">
       <Sidebar onCollapse={() => setSidebarOpen(false)} className={onPage ? (sidebarOpen ? 'hidden md:flex' : 'hidden') : (sidebarOpen ? 'flex' : 'flex md:hidden')} />

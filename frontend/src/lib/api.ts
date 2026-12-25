@@ -1,4 +1,4 @@
-import { SERVER_EVENT_TYPES, type AgentDescriptor, type AuthStatus, type BrowserProbe, type ClientCommand, type CreateThread, type DirListing, type FileEntry, type FileListing, type ModelConfig, type ModelOption, type ServerConfig, type ServerEvent, type SystemInfo, type TextFile, type ThreadDetail, type ThreadList, type ThreadSummary, type TranscriptPage, type WorkspaceSettings } from './protocol'
+import { SERVER_EVENT_TYPES, type AgentDescriptor, type AuthStatus, type BrowserProbe, type ClientCommand, type CreateThread, type DirListing, type DirectoryList, type FileEntry, type FileListing, type ModelConfig, type ModelOption, type ServerConfig, type ServerEvent, type SyncResult, type SystemInfo, type TextFile, type ThreadDetail, type ThreadList, type ThreadSummary, type TranscriptPage, type WorktreeList, type WorkspaceSettings } from './protocol'
 
 export class ApiError extends Error {
   code: string
@@ -52,7 +52,14 @@ export const api = {
   dirs: (path?: string) => call<DirListing>('/fs/dirs' + (path ? `?path=${encodeURIComponent(path)}` : '')),
   gitBranch: (path: string) => call<{ branch: string }>(`/git?path=${encodeURIComponent(path)}`),
 
-  threads: (cursor?: string) => call<ThreadList>('/threads' + (cursor ? `?cursor=${encodeURIComponent(cursor)}` : '')),
+  directories: (cursor?: string) =>
+    call<DirectoryList>('/index/directories' + (cursor ? `?cursor=${encodeURIComponent(cursor)}` : '')),
+  worktrees: (directory: string) =>
+    call<WorktreeList>(`/index/worktrees?directory=${encodeURIComponent(directory)}`),
+  indexedThreads: (directory: string, worktree?: string) =>
+    call<ThreadList>(`/index/threads?directory=${encodeURIComponent(directory)}` + (worktree ? `&worktree=${encodeURIComponent(worktree)}` : '')),
+  waitingThreads: () => call<ThreadList>('/index/waiting'),
+  syncIndex: () => post<SyncResult>('/index/sync', {}),
   createThread: (body: CreateThread) => post<ThreadSummary>('/threads', body),
   thread: (id: string) => call<ThreadDetail>(`/threads/${encodeURIComponent(id)}`),
   rename: (id: string, title: string) =>

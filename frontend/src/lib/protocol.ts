@@ -271,9 +271,45 @@ export interface ThreadSummary {
   agent_kind: AgentKind
   title: string | null
   cwd: string
+  directory: string
+  worktree: string
+  branch: string
+  directory_missing: boolean
+  worktree_missing: boolean
   updated_at: string
   run_state: RunState
   options: ThreadOptions
+}
+
+export interface DirectorySummary {
+  path: string
+  updated_at: string
+  thread_count: number
+  worktree_count: number
+  missing: boolean
+}
+
+export interface DirectoryList {
+  directories: DirectorySummary[]
+  next_cursor: string | null
+}
+
+export interface WorktreeSummary {
+  path: string
+  branch: string
+  main: boolean
+  updated_at: string
+  thread_count: number
+  missing: boolean
+}
+
+export interface WorktreeList {
+  worktrees: WorktreeSummary[]
+}
+
+export interface SyncResult {
+  threads: number
+  directories: number
 }
 
 export interface ToolCallContent {
@@ -332,6 +368,7 @@ export interface WorkspaceSettings {
   locale: '' | Locale
   system_prompt: SystemPrompt
   model: ModelConfig
+  show_deleted_directories: boolean
 }
 
 export type ContentBlock = ImageBlock | TextBlock | ThinkingBlock | ToolResultBlock | ToolUseBlock

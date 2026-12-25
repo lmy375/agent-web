@@ -4,9 +4,10 @@ import { ChevronDown, FolderOpen } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '@/lib/api'
 import type { DirListing } from '@/lib/protocol'
-import { cn, homeRelative } from '@/lib/utils'
+import { cn, homeRelative, shortenPath } from '@/lib/utils'
 import { Button } from './ui/button'
 import { Input } from './ui/field'
+import { PathText } from './PathText'
 
 /** Browse the machine this server runs on, and pick where a thread will work.
  *  The list is a popover rather than a standing panel: the path is usually
@@ -76,7 +77,7 @@ export function DirectoryPicker({
         className="flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-running/[0.08] px-2.5 py-1.5 text-xs text-running transition-colors hover:bg-running/[0.13]"
       >
         <FolderOpen size={13} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
-        <span className="min-w-0 truncate font-mono">{homeRelative(value, home) || '—'}</span>
+        <span className="min-w-0 truncate font-mono">{shortenPath(homeRelative(value, home) || '—', 40)}</span>
         <ChevronDown size={13} strokeWidth={1.8} className={cn('shrink-0 transition-transform', browsing && 'rotate-180')} aria-hidden="true" />
       </button>
 
@@ -92,9 +93,7 @@ export function DirectoryPicker({
             onKeyDown={(e) => e.key === 'Enter' && onChange(typed)}
             className="h-8 font-mono text-xs"
           />
-          <div className="mt-1.5 truncate px-1 font-mono text-[11px] text-ink-faint" title={value}>
-            {homeRelative(value, home)}
-          </div>
+          <PathText path={homeRelative(value, home)} title={value} className="mt-1.5 block truncate px-1 font-mono text-[11px] text-ink-faint" />
           {problem && <div className="mt-1 px-1 text-xs text-failed">{formatError(problem)}</div>}
           <div className="mt-2 max-h-[min(14rem,35vh)] overflow-y-auto border-t border-rule/70 pt-1">
             {listing && listing.parent !== listing.path && (

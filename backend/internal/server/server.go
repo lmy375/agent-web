@@ -65,6 +65,12 @@ func (s *Server) routes() http.Handler {
 	api.HandleFunc("GET /api/files/preview/{path...}", s.previewFile)
 	api.HandleFunc("GET /api/browser/probe", s.probeBrowser)
 
+	api.HandleFunc("POST /api/index/sync", s.syncThreadIndex)
+	api.HandleFunc("GET /api/index/directories", s.listDirectories)
+	api.HandleFunc("GET /api/index/worktrees", s.listWorktrees)
+	api.HandleFunc("GET /api/index/threads", s.listIndexedThreads)
+	api.HandleFunc("GET /api/index/waiting", s.listWaitingThreads)
+
 	api.HandleFunc("GET /api/threads", s.listThreads)
 	api.HandleFunc("POST /api/threads", s.createThread)
 	api.HandleFunc("GET /api/threads/{id}", s.getThread)
@@ -307,6 +313,62 @@ func (s *Server) listDirs(w http.ResponseWriter, r *http.Request) {
 }
 
 // --- threads ---
+
+func (s *Server) syncThreadIndex(w http.ResponseWriter, r *http.Request) {
+	result, err := s.svc.SyncIndex(r.Context())
+	writeResult(w, http.StatusOK, result, err)
+}
+
+func (s *Server) listDirectories(w http.ResponseWriter, r *http.Request) {
+	list, err := s.svc.ListDirectories(r.URL.Query().Get("cursor"), intParam(r, "limit", 50, 1, 200))
+	writeResult(w, http.StatusOK, list, err)
+}
+
+func (s *Server) requiredQueryPath(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
+	raw := r.URL.Query().Get(name)
+	if raw == "" {
+		protocol.WriteError(w, protocol.Errorf(protocol.CodeBadRequest, "%s is required", name))
+		return "", false
+	}
+	path, err := s.requestPath(raw)
+	if err != nil {
+		protocol.WriteError(w, err)
+		return "", false
+	}
+	return path, true
+}
+
+func (s *Server) listWorktrees(w http.ResponseWriter, r *http.Request) {
+	directory, ok := s.requiredQueryPath(w, r, "directory")
+	if !ok {
+		return
+	}
+	list, err := s.svc.ListWorktrees(directory)
+	writeResult(w, http.StatusOK, list, err)
+}
+
+func (s *Server) listIndexedThreads(w http.ResponseWriter, r *http.Request) {
+	directory, ok := s.requiredQueryPath(w, r, "directory")
+	if !ok {
+		return
+	}
+	worktree := ""
+	if raw := r.URL.Query().Get("worktree"); raw != "" {
+		resolved, err := s.requestPath(raw)
+		if err != nil {
+			protocol.WriteError(w, err)
+			return
+		}
+		worktree = resolved
+	}
+	list, err := s.svc.ListIndexedThreads(directory, worktree)
+	writeResult(w, http.StatusOK, list, err)
+}
+
+func (s *Server) listWaitingThreads(w http.ResponseWriter, _ *http.Request) {
+	list, err := s.svc.ListWaitingThreads()
+	writeResult(w, http.StatusOK, list, err)
+}
 
 func (s *Server) listThreads(w http.ResponseWriter, r *http.Request) {
 	list, err := s.svc.ListThreads(r.Context(), r.URL.Query().Get("cursor"), intParam(r, "limit", 50, 1, 200))

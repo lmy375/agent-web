@@ -129,15 +129,18 @@ func (c ModelConfig) validate() error {
 
 // WorkspaceSettings is what is true of the whole workspace rather than of one
 // thread: the language the UI speaks, the system prompt every thread created
-// from now on is given, and the model endpoint every harness is pointed at.
+// from now on is given, the model endpoint every harness is pointed at, and
+// whether the sidebar lists threads whose working directory was removed.
 type WorkspaceSettings struct {
-	Locale       Locale       `json:"locale"`
-	SystemPrompt SystemPrompt `json:"system_prompt"`
-	Model        ModelConfig  `json:"model"`
+	Locale                 Locale       `json:"locale"`
+	SystemPrompt           SystemPrompt `json:"system_prompt"`
+	Model                  ModelConfig  `json:"model"`
+	ShowDeletedDirectories bool         `json:"show_deleted_directories"`
 }
 
 // DefaultSettings is what an install that has never been configured reads as:
-// no prompt, no model override, and no language chosen.
+// no prompt, no model override, no language chosen, and deleted working
+// directories hidden from the sidebar.
 func DefaultSettings() WorkspaceSettings {
 	return WorkspaceSettings{SystemPrompt: SystemPrompt{Mode: SystemPromptAppend}}
 }
